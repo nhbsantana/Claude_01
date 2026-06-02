@@ -1,0 +1,32 @@
+assets/external/
+.states
+*.db
+.web
+# Ambiente e segredos
+.env
+*.env
+
+# Reflex
+.web/
+.reflex/
+__pycache__/
+*.py[cod]
+
+# Python
+venv/
+.venv/
+*.egg-info/
+dist/
+build/
+
+# IDE
+.vscode/
+.idea/
+
+# Alembic (gerado localmente, não commitar)
+alembic/
+alembic.ini
+
+# OS
+.DS_Store
+Thumbs.db
