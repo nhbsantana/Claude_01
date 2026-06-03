@@ -3,9 +3,10 @@ from sqlmodel import select
 from pydantic import BaseModel
 import reflex as rx
 from gestao_rural.auth import AuthState
-from gestao_rural.models import Contabil, Financeiro, ClassificacaoOpcoes
+from gestao_rural.models import Contabil, Financeiro, ClassificacaoOpcoes, ItemNota
+from gestao_rural.nota_parser import ItemNotaImport, parse_nota_fiscal
 from gestao_rural.components.layout import page_layout
-from gestao_rural.pages.itens_nota import ItemNotaState, itens_nota_dialog
+from gestao_rural.pages.itens_nota import UNIDADES, ItemNotaState, itens_nota_dialog
 import datetime
 
 
@@ -49,6 +50,26 @@ class ContabilState(AuthState):
     total_geral: float = 0.0
     total_mes: float = 0.0
     total_ano: float = 0.0
+
+    # --- Importação de nota fiscal ---
+    nota_import_dialog_open: bool = False
+    nota_import_step: str = "upload"  # "upload" | "loading" | "preview"
+    nota_import_error: str = ""
+    nota_import_items: List[ItemNotaImport] = []
+
+    nota_h_data: str = ""
+    nota_h_num_nota: str = ""
+    nota_h_fornecedor: str = ""
+    nota_h_valor: str = "0"
+    nota_h_forma_pagamento: str = ""
+    nota_h_observacao: str = ""
+
+    nota_edit_idx: int = -1
+    nota_edit_produto: str = ""
+    nota_edit_quantidade: str = "1"
+    nota_edit_unidade: str = "un"
+    nota_edit_preco_unitario: str = "0"
+    nota_edit_observacao: str = ""
 
     @rx.var
     def total_geral_fmt(self) -> str:
@@ -339,6 +360,152 @@ class ContabilState(AuthState):
                 session.commit()
         self._load_records()
 
+    # --- Handlers de importação de nota fiscal ---
+
+    def open_nota_import(self):
+        self.nota_import_step = "upload"
+        self.nota_import_error = ""
+        self.nota_import_items = []
+        self.nota_h_data = ""
+        self.nota_h_num_nota = ""
+        self.nota_h_fornecedor = ""
+        self.nota_h_valor = "0"
+        self.nota_h_forma_pagamento = ""
+        self.nota_h_observacao = ""
+        self.nota_edit_idx = -1
+        self.nota_import_dialog_open = True
+
+    def set_nota_import_dialog_open(self, v: bool):
+        self.nota_import_dialog_open = v
+        if not v:
+            self.nota_import_step = "upload"
+            self.nota_import_items = []
+            self.nota_import_error = ""
+            self.nota_edit_idx = -1
+
+    def set_nota_import_step(self, v: str):
+        self.nota_import_step = v
+
+    async def handle_nota_upload(self, files: list[rx.UploadFile]):
+        if not files:
+            return
+        self.nota_import_step = "loading"
+        yield
+        try:
+            data = await files[0].read()
+            result = parse_nota_fiscal(data)
+            self.nota_h_data = result.data
+            self.nota_h_num_nota = result.num_nota
+            self.nota_h_fornecedor = result.fornecedor
+            self.nota_h_valor = str(result.valor_total)
+            self.nota_h_forma_pagamento = result.forma_pagamento
+            self.nota_h_observacao = result.observacao
+            self.nota_import_items = result.itens
+            self.nota_import_step = "preview"
+        except Exception as e:
+            self.nota_import_error = str(e)
+            self.nota_import_step = "upload"
+
+    def toggle_nota_item(self, idx: int):
+        for item in self.nota_import_items:
+            if item.idx == idx:
+                item.selecionado = not item.selecionado
+        self.nota_import_items = list(self.nota_import_items)
+
+    def start_edit_nota_item(self, idx: int):
+        for item in self.nota_import_items:
+            if item.idx == idx:
+                self.nota_edit_idx = idx
+                self.nota_edit_produto = item.produto
+                self.nota_edit_quantidade = str(item.quantidade)
+                self.nota_edit_unidade = item.unidade
+                self.nota_edit_preco_unitario = str(item.preco_unitario)
+                self.nota_edit_observacao = item.observacao
+                break
+
+    def cancel_edit_nota_item(self):
+        self.nota_edit_idx = -1
+
+    def save_edit_nota_item(self):
+        try:
+            qtd = float(self.nota_edit_quantidade.replace(",", "."))
+            preco = float(self.nota_edit_preco_unitario.replace(",", "."))
+            total = round(qtd * preco, 2)
+        except ValueError:
+            return
+        for item in self.nota_import_items:
+            if item.idx == self.nota_edit_idx:
+                item.produto = self.nota_edit_produto.strip()
+                item.quantidade = qtd
+                item.unidade = self.nota_edit_unidade
+                item.preco_unitario = preco
+                item.valor_total = total
+                item.observacao = self.nota_edit_observacao
+                break
+        self.nota_import_items = list(self.nota_import_items)
+        self.nota_edit_idx = -1
+
+    def confirmar_nota_import(self):
+        import datetime
+        try:
+            valor = float(self.nota_h_valor.replace(",", "."))
+        except ValueError:
+            valor = 0.0
+
+        with rx.session() as session:
+            rec = Contabil(
+                data=self.nota_h_data or datetime.date.today().isoformat(),
+                num_nota=self.nota_h_num_nota,
+                fornecedor=self.nota_h_fornecedor,
+                valor=valor,
+                observacao=self.nota_h_observacao,
+                forma_pagamento=self.nota_h_forma_pagamento,
+                responsavel="",
+                reembolsado=False,
+                classificacao_1="",
+                classificacao_2="",
+                classificacao_3="",
+                classificacao_4="",
+                ids_financeiro=[],
+            )
+            session.add(rec)
+            session.commit()
+            session.refresh(rec)
+            contabil_id = rec.id_contabil or 0
+
+            for item in self.nota_import_items:
+                if item.selecionado and item.produto.strip():
+                    session.add(ItemNota(
+                        id_contabil=contabil_id,
+                        data=self.nota_h_data,
+                        num_nota=self.nota_h_num_nota,
+                        produto=item.produto,
+                        fornecedor=self.nota_h_fornecedor,
+                        quantidade=item.quantidade,
+                        unidade=item.unidade,
+                        preco_unitario=item.preco_unitario,
+                        valor_total=item.valor_total,
+                        observacao=item.observacao,
+                    ))
+            session.commit()
+
+        self.nota_import_dialog_open = False
+        self.nota_import_items = []
+        self._load_records()
+        self._load_financeiro_options()
+
+    def set_nota_h_data(self, v: str): self.nota_h_data = v
+    def set_nota_h_num_nota(self, v: str): self.nota_h_num_nota = v
+    def set_nota_h_fornecedor(self, v: str): self.nota_h_fornecedor = v
+    def set_nota_h_valor(self, v: str): self.nota_h_valor = v
+    def set_nota_h_forma_pagamento(self, v: str): self.nota_h_forma_pagamento = v
+    def set_nota_h_observacao(self, v: str): self.nota_h_observacao = v
+    def set_nota_edit_produto(self, v: str): self.nota_edit_produto = v
+    def set_nota_edit_quantidade(self, v: str): self.nota_edit_quantidade = v
+    def set_nota_edit_unidade(self, v: str): self.nota_edit_unidade = v
+    def set_nota_edit_preco_unitario(self, v: str): self.nota_edit_preco_unitario = v
+    def set_nota_edit_observacao(self, v: str): self.nota_edit_observacao = v
+
 
 def _bool_badge(value: bool, true_label: str, false_label: str) -> rx.Component:
     return rx.cond(
@@ -588,10 +755,381 @@ def _kpi_card(title: str, value: rx.Var, icon: str, color: str) -> rx.Component:
     )
 
 
+def _nota_import_item_row(item: ItemNotaImport) -> rx.Component:
+    return rx.table.row(
+        rx.table.cell(
+            rx.checkbox(
+                checked=item.selecionado,
+                on_change=lambda _: ContabilState.toggle_nota_item(item.idx),
+            )
+        ),
+        rx.table.cell(rx.text(item.produto, size="1", font_weight="500")),
+        rx.table.cell(rx.text(item.quantidade.to_string(), size="1")),
+        rx.table.cell(rx.badge(item.unidade, variant="soft", size="1")),
+        rx.table.cell(rx.text("R$ " + item.preco_unitario.to_string(), size="1")),
+        rx.table.cell(rx.text("R$ " + item.valor_total.to_string(), size="1", font_weight="600")),
+        rx.table.cell(
+            rx.icon_button(
+                rx.icon("pencil", size=12),
+                variant="ghost",
+                color_scheme="blue",
+                size="1",
+                title="Editar item",
+                on_click=lambda: ContabilState.start_edit_nota_item(item.idx),
+            )
+        ),
+    )
+
+
+def _nota_import_dialog() -> rx.Component:
+    return rx.dialog.root(
+        rx.dialog.trigger(
+            rx.button(
+                rx.icon("scan-text", size=16),
+                "Importar Nota Fiscal",
+                on_click=ContabilState.open_nota_import,
+                color_scheme="violet",
+                variant="soft",
+            ),
+        ),
+        rx.dialog.content(
+            rx.dialog.title("Importar Nota Fiscal"),
+            # Step: upload
+            rx.cond(
+                ContabilState.nota_import_step == "upload",
+                rx.vstack(
+                    rx.cond(
+                        ContabilState.nota_import_error != "",
+                        rx.callout(
+                            ContabilState.nota_import_error,
+                            icon="circle-alert",
+                            color="red",
+                            variant="soft",
+                            width="100%",
+                        ),
+                        rx.box(),
+                    ),
+                    rx.upload(
+                        rx.vstack(
+                            rx.icon("upload", size=36, color="#94a3b8"),
+                            rx.text(
+                                "Arraste o arquivo ou clique para selecionar",
+                                size="3",
+                                color="#475569",
+                            ),
+                            rx.text(
+                                "PDF, JPG ou PNG — DANFE, NFS-e, cupom fiscal, foto de nota",
+                                size="1",
+                                color="#94a3b8",
+                            ),
+                            align="center",
+                            spacing="2",
+                            padding="2em",
+                        ),
+                        id="nota_upload",
+                        accept={
+                            "application/pdf": [".pdf"],
+                            "image/jpeg": [".jpg", ".jpeg"],
+                            "image/png": [".png"],
+                        },
+                        max_files=1,
+                        border="2px dashed #e2e8f0",
+                        border_radius="8px",
+                        width="100%",
+                        cursor="pointer",
+                        _hover={"border_color": "#94a3b8", "background": "#f8fafc"},
+                    ),
+                    rx.hstack(
+                        rx.spacer(),
+                        rx.button(
+                            "Cancelar",
+                            variant="soft",
+                            color_scheme="gray",
+                            on_click=ContabilState.set_nota_import_dialog_open(False),
+                        ),
+                        rx.button(
+                            rx.icon("scan", size=14),
+                            "Processar",
+                            color_scheme="violet",
+                            on_click=ContabilState.handle_nota_upload(
+                                rx.upload_files(upload_id="nota_upload")
+                            ),
+                        ),
+                        spacing="2",
+                        margin_top="1em",
+                        width="100%",
+                    ),
+                    spacing="3",
+                    width="100%",
+                ),
+            ),
+            # Step: loading
+            rx.cond(
+                ContabilState.nota_import_step == "loading",
+                rx.vstack(
+                    rx.spinner(size="3"),
+                    rx.text("Analisando a nota fiscal com IA...", size="3", color="#475569"),
+                    align="center",
+                    padding="3em",
+                    spacing="3",
+                ),
+            ),
+            # Step: preview
+            rx.cond(
+                ContabilState.nota_import_step == "preview",
+                rx.vstack(
+                    # Cabeçalho editável
+                    rx.box(
+                        rx.text(
+                            "Dados da Nota",
+                            size="2",
+                            font_weight="600",
+                            color="#1e293b",
+                            margin_bottom="0.75em",
+                        ),
+                        rx.grid(
+                            rx.box(
+                                rx.text("Data", size="1", color="#475569", margin_bottom="3px"),
+                                rx.input(
+                                    type="date",
+                                    value=ContabilState.nota_h_data,
+                                    on_change=ContabilState.set_nota_h_data,
+                                    width="100%",
+                                    size="2",
+                                ),
+                                width="100%",
+                            ),
+                            rx.box(
+                                rx.text("Nº Nota", size="1", color="#475569", margin_bottom="3px"),
+                                rx.input(
+                                    placeholder="Número da nota",
+                                    value=ContabilState.nota_h_num_nota,
+                                    on_change=ContabilState.set_nota_h_num_nota,
+                                    width="100%",
+                                    size="2",
+                                ),
+                                width="100%",
+                            ),
+                            rx.box(
+                                rx.text("Fornecedor", size="1", color="#475569", margin_bottom="3px"),
+                                rx.input(
+                                    placeholder="Nome do fornecedor",
+                                    value=ContabilState.nota_h_fornecedor,
+                                    on_change=ContabilState.set_nota_h_fornecedor,
+                                    width="100%",
+                                    size="2",
+                                ),
+                                width="100%",
+                            ),
+                            rx.box(
+                                rx.text("Valor Total (R$)", size="1", color="#475569", margin_bottom="3px"),
+                                rx.input(
+                                    placeholder="0.00",
+                                    value=ContabilState.nota_h_valor,
+                                    on_change=ContabilState.set_nota_h_valor,
+                                    width="100%",
+                                    size="2",
+                                ),
+                                width="100%",
+                            ),
+                            rx.box(
+                                rx.text("Forma de Pagamento", size="1", color="#475569", margin_bottom="3px"),
+                                rx.input(
+                                    placeholder="Ex: Pix, Boleto",
+                                    value=ContabilState.nota_h_forma_pagamento,
+                                    on_change=ContabilState.set_nota_h_forma_pagamento,
+                                    width="100%",
+                                    size="2",
+                                ),
+                                width="100%",
+                            ),
+                            rx.box(
+                                rx.text("Observação", size="1", color="#475569", margin_bottom="3px"),
+                                rx.input(
+                                    placeholder="Observações...",
+                                    value=ContabilState.nota_h_observacao,
+                                    on_change=ContabilState.set_nota_h_observacao,
+                                    width="100%",
+                                    size="2",
+                                ),
+                                width="100%",
+                            ),
+                            columns="2",
+                            spacing="3",
+                            width="100%",
+                        ),
+                        padding="0.75em",
+                        background="#f8fafc",
+                        border="1px solid #e2e8f0",
+                        border_radius="6px",
+                        width="100%",
+                    ),
+                    # Tabela de itens
+                    rx.hstack(
+                        rx.text("Itens da Nota", size="2", font_weight="600", color="#1e293b"),
+                        rx.text(
+                            ContabilState.nota_import_items.length().to_string() + " item(s)",
+                            size="1",
+                            color="#64748b",
+                        ),
+                        spacing="3",
+                        align="center",
+                    ),
+                    rx.box(
+                        rx.table.root(
+                            rx.table.header(
+                                rx.table.row(
+                                    rx.table.column_header_cell("✓", color="#334155"),
+                                    rx.table.column_header_cell("Produto", color="#334155"),
+                                    rx.table.column_header_cell("Qtd", color="#334155"),
+                                    rx.table.column_header_cell("Un", color="#334155"),
+                                    rx.table.column_header_cell("P. Unit.", color="#334155"),
+                                    rx.table.column_header_cell("Total", color="#334155"),
+                                    rx.table.column_header_cell("", color="#334155"),
+                                )
+                            ),
+                            rx.table.body(
+                                rx.foreach(
+                                    ContabilState.nota_import_items,
+                                    _nota_import_item_row,
+                                )
+                            ),
+                            width="100%",
+                        ),
+                        max_height="220px",
+                        overflow_y="auto",
+                        border="1px solid #e2e8f0",
+                        border_radius="6px",
+                        width="100%",
+                    ),
+                    # Formulário de edição inline de item
+                    rx.cond(
+                        ContabilState.nota_edit_idx >= 0,
+                        rx.box(
+                            rx.separator(width="100%", margin_y="0.5em"),
+                            rx.text(
+                                "Editar Item",
+                                size="2",
+                                font_weight="600",
+                                color="#1e293b",
+                                margin_bottom="0.5em",
+                            ),
+                            rx.grid(
+                                rx.box(
+                                    rx.text("Produto *", size="1", color="#475569", margin_bottom="3px"),
+                                    rx.input(
+                                        value=ContabilState.nota_edit_produto,
+                                        on_change=ContabilState.set_nota_edit_produto,
+                                        width="100%",
+                                        size="2",
+                                    ),
+                                    width="100%",
+                                ),
+                                rx.box(
+                                    rx.text("Quantidade", size="1", color="#475569", margin_bottom="3px"),
+                                    rx.input(
+                                        value=ContabilState.nota_edit_quantidade,
+                                        on_change=ContabilState.set_nota_edit_quantidade,
+                                        width="100%",
+                                        size="2",
+                                    ),
+                                    width="100%",
+                                ),
+                                rx.box(
+                                    rx.text("Unidade", size="1", color="#475569", margin_bottom="3px"),
+                                    rx.select(
+                                        UNIDADES,
+                                        value=ContabilState.nota_edit_unidade,
+                                        on_change=ContabilState.set_nota_edit_unidade,
+                                        width="100%",
+                                        size="2",
+                                    ),
+                                    width="100%",
+                                ),
+                                rx.box(
+                                    rx.text("Preço Unitário (R$)", size="1", color="#475569", margin_bottom="3px"),
+                                    rx.input(
+                                        value=ContabilState.nota_edit_preco_unitario,
+                                        on_change=ContabilState.set_nota_edit_preco_unitario,
+                                        width="100%",
+                                        size="2",
+                                    ),
+                                    width="100%",
+                                ),
+                                columns="4",
+                                spacing="3",
+                                width="100%",
+                            ),
+                            rx.box(
+                                rx.text("Observação", size="1", color="#475569", margin_bottom="3px"),
+                                rx.input(
+                                    value=ContabilState.nota_edit_observacao,
+                                    on_change=ContabilState.set_nota_edit_observacao,
+                                    width="100%",
+                                    size="2",
+                                ),
+                                width="100%",
+                                margin_top="0.5em",
+                            ),
+                            rx.hstack(
+                                rx.spacer(),
+                                rx.button(
+                                    "Cancelar",
+                                    variant="soft",
+                                    color_scheme="gray",
+                                    size="2",
+                                    on_click=ContabilState.cancel_edit_nota_item,
+                                ),
+                                rx.button(
+                                    "Salvar Item",
+                                    color_scheme="blue",
+                                    size="2",
+                                    on_click=ContabilState.save_edit_nota_item,
+                                ),
+                                spacing="2",
+                                margin_top="0.5em",
+                            ),
+                            width="100%",
+                        ),
+                        rx.box(),
+                    ),
+                    # Rodapé do dialog
+                    rx.hstack(
+                        rx.spacer(),
+                        rx.button(
+                            "Voltar",
+                            variant="soft",
+                            color_scheme="gray",
+                            on_click=ContabilState.set_nota_import_step("upload"),
+                        ),
+                        rx.button(
+                            rx.icon("download", size=14),
+                            "Importar",
+                            color_scheme="green",
+                            on_click=ContabilState.confirmar_nota_import,
+                        ),
+                        spacing="2",
+                        margin_top="0.75em",
+                        width="100%",
+                    ),
+                    spacing="3",
+                    width="100%",
+                ),
+            ),
+            max_width="800px",
+            max_height="88vh",
+            overflow_y="auto",
+        ),
+        open=ContabilState.nota_import_dialog_open,
+        on_open_change=ContabilState.set_nota_import_dialog_open,
+    )
+
+
 def contabil_page() -> rx.Component:
     return page_layout(
         rx.vstack(
             itens_nota_dialog(),
+            _nota_import_dialog(),
             rx.grid(
                 _kpi_card("Valor Total", ContabilState.total_geral_fmt, "sigma", "#3b82f6"),
                 _kpi_card("Total do Mês", ContabilState.total_mes_fmt, "calendar", "#16a34a"),
@@ -602,6 +1140,13 @@ def contabil_page() -> rx.Component:
             ),
             rx.hstack(
                 rx.spacer(),
+                rx.button(
+                    rx.icon("scan-text", size=16),
+                    "Importar Nota Fiscal",
+                    on_click=ContabilState.open_nota_import,
+                    color_scheme="violet",
+                    variant="soft",
+                ),
                 rx.dialog.root(
                     rx.dialog.trigger(
                         rx.button(
