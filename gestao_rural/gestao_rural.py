@@ -13,7 +13,7 @@ from gestao_rural.pages.itens_nota import ItemNotaState  # noqa: F401 — regist
 
 init_db()
 
-app = rx.App()
+app = rx.App(style={"color_scheme": "light"})
 
 app.add_page(login_page, route="/login")
 app.add_page(

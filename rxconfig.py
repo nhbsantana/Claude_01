@@ -11,7 +11,6 @@ config = rx.Config(
         rx.plugins.RadixThemesPlugin(
             theme=rx.theme(appearance="light", accent_color="blue", radius="medium")
         ),
-        rx.plugins.TailwindV4Plugin(),
         rx.plugins.SitemapPlugin(),
     ],
 )
