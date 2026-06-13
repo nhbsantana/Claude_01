@@ -3,19 +3,20 @@ from sqlmodel import SQLModel, Field, Column
 from sqlalchemy import JSON, Integer, UniqueConstraint
 
 
-class Contabil(SQLModel, table=True):
-    __tablename__ = "contabil"
+class Nota(SQLModel, table=True):
+    __tablename__ = "nota"
 
-    id_contabil: Optional[int] = Field(
+    id_nota: Optional[int] = Field(
         default=None,
         sa_column=Column(Integer, primary_key=True, autoincrement=True),
     )
     data: str = ""
     num_nota: str = ""
     fornecedor: str = ""
-    valor: float = 0.0
+    valor_total: float = 0.0
     observacao: str = ""
     forma_pagamento: str = ""
+    tipo_pagamento: str = "à vista"
     responsavel: str = ""
     reembolsado: bool = False
     quitado: bool = False
@@ -23,7 +24,7 @@ class Contabil(SQLModel, table=True):
     classificacao_2: str = ""
     classificacao_3: str = ""
     classificacao_4: str = ""
-    ids_financeiro: List[int] = Field(default_factory=list, sa_column=Column(JSON))
+    ids_parcela: List[int] = Field(default_factory=list, sa_column=Column(JSON))
 
 
 class Financeiro(SQLModel, table=True):
@@ -41,7 +42,23 @@ class Financeiro(SQLModel, table=True):
     observacao: str = ""
     modalidade: str = ""
     recebedor: str = ""
-    ids_contabil: List[int] = Field(default_factory=list, sa_column=Column(JSON))
+    ids_parcela: List[int] = Field(default_factory=list, sa_column=Column(JSON))
+
+
+class Parcela(SQLModel, table=True):
+    __tablename__ = "parcela"
+
+    id_parcela: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    # Coluna DB mantém nome "id_contabil" para compatibilidade com schema existente
+    id_nota: int = Field(default=0, sa_column=Column("id_contabil", Integer))
+    num_parcela: int = 1
+    total_parcelas: int = 1
+    data_vencimento: str = ""
+    valor: float = 0.0
+    id_financeiro: Optional[int] = Field(default=None)
 
 
 class ItemNota(SQLModel, table=True):
@@ -51,7 +68,8 @@ class ItemNota(SQLModel, table=True):
         default=None,
         sa_column=Column(Integer, primary_key=True, autoincrement=True),
     )
-    id_contabil: int = 0
+    # Coluna DB mantém nome "id_contabil" para compatibilidade com schema existente
+    id_nota: int = Field(default=0, sa_column=Column("id_contabil", Integer))
     data: str = ""
     num_nota: str = ""
     produto: str = ""
@@ -61,6 +79,10 @@ class ItemNota(SQLModel, table=True):
     preco_unitario: float = 0.0
     valor_total: float = 0.0
     observacao: str = ""
+    classificacao_1: str = ""
+    classificacao_2: str = ""
+    classificacao_3: str = ""
+    classificacao_4: str = ""
 
 
 class ClassificacaoOpcoes(SQLModel, table=True):

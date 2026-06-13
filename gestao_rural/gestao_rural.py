@@ -5,11 +5,10 @@ from gestao_rural.database import init_db
 from gestao_rural.auth import AuthState
 from gestao_rural.pages.login import login_page
 from gestao_rural.pages.dashboard import dashboard_page, DashboardState
-from gestao_rural.pages.contabil import contabil_page, ContabilState
+from gestao_rural.pages.notas import notas_page, NotasState
 from gestao_rural.pages.financeiro import financeiro_page, FinanceiroState
 from gestao_rural.pages.configuracoes import configuracoes_page, ConfigState
 from gestao_rural.pages.usuarios import usuarios_page, UsuariosState
-from gestao_rural.pages.itens_nota import ItemNotaState  # noqa: F401 — registra estado
 
 init_db()
 
@@ -22,9 +21,9 @@ app.add_page(
     on_load=DashboardState.load_stats,
 )
 app.add_page(
-    contabil_page,
-    route="/contabil",
-    on_load=ContabilState.on_page_load,
+    notas_page,
+    route="/notas",
+    on_load=NotasState.on_page_load,
 )
 app.add_page(
     financeiro_page,

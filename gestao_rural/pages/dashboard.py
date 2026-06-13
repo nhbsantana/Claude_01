@@ -4,7 +4,7 @@ from sqlmodel import select
 import plotly.graph_objects as go
 import reflex as rx
 from gestao_rural.auth import AuthState
-from gestao_rural.models import Contabil, Financeiro
+from gestao_rural.models import Nota, Financeiro
 from gestao_rural.components.layout import page_layout
 
 
@@ -26,7 +26,7 @@ def _build_chart_data(rows: list, field: str) -> List[dict]:
     totals: dict[str, float] = {}
     for row in rows:
         key = getattr(row, field) or "Não informado"
-        totals[key] = totals.get(key, 0.0) + row.valor
+        totals[key] = totals.get(key, 0.0) + row.valor_total
     total = sum(totals.values()) or 1.0
     return [
         {"name": k, "value": round(v, 2), "pct": round(v / total * 100, 1)}
@@ -195,7 +195,7 @@ class DashboardState(AuthState):
         if not self.is_logged_in:
             return rx.redirect("/login")
         with rx.session() as session:
-            rows = session.exec(select(Contabil)).all()
+            rows = session.exec(select(Nota)).all()
             anos = sorted(
                 set(r.data[:4] for r in rows if r.data and len(r.data) >= 4),
                 reverse=True,
@@ -218,19 +218,19 @@ class DashboardState(AuthState):
     def _compute(self):
         prefix = self._get_prefix()
         with rx.session() as session:
-            c_all = session.exec(select(Contabil)).all()
+            n_all = session.exec(select(Nota)).all()
             f_all = session.exec(select(Financeiro)).all()
 
-            c = [r for r in c_all if r.data.startswith(prefix)] if prefix else list(c_all)
+            n = [r for r in n_all if r.data.startswith(prefix)] if prefix else list(n_all)
             f = [r for r in f_all if r.data.startswith(prefix)] if prefix else list(f_all)
 
-            self.total_contabil = round(sum(r.valor for r in c), 2)
+            self.total_contabil = round(sum(r.valor_total for r in n), 2)
             self.total_pago = round(sum(r.valor_sitio for r in f), 2)
 
-        self.chart_class1 = _build_chart_data(c, "classificacao_1")
-        self.chart_class2 = _build_chart_data(c, "classificacao_2")
-        self.chart_class3 = _build_chart_data(c, "classificacao_3")
-        self.chart_class4 = _build_chart_data(c, "classificacao_4")
+        self.chart_class1 = _build_chart_data(n, "classificacao_1")
+        self.chart_class2 = _build_chart_data(n, "classificacao_2")
+        self.chart_class3 = _build_chart_data(n, "classificacao_3")
+        self.chart_class4 = _build_chart_data(n, "classificacao_4")
 
     def set_periodo(self, v: str):
         self.periodo = v

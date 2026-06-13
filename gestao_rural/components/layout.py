@@ -35,7 +35,7 @@ def sidebar() -> rx.Component:
             rx.separator(color="rgba(255,255,255,0.2)", width="100%"),
             # Navegação principal
             _nav_item("Dashboard", "/dashboard", "layout-dashboard"),
-            _nav_item("Contábil", "/contabil", "file-text"),
+            _nav_item("Notas Fiscais", "/notas", "file-text"),
             _nav_item("Financeiro", "/financeiro", "credit-card"),
             rx.spacer(),
             rx.separator(color="rgba(255,255,255,0.2)", width="100%"),

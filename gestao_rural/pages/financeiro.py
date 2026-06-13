@@ -1,12 +1,32 @@
+import datetime
+import json
 from typing import List
-from sqlmodel import select
+
 from pydantic import BaseModel
+from sqlmodel import select
 import reflex as rx
+
 from gestao_rural.auth import AuthState
-from gestao_rural.models import Contabil, Financeiro
+from gestao_rural.models import Nota, Financeiro, Parcela
 from gestao_rural.components.layout import page_layout
 from gestao_rural.extrato_parser import TransacaoImport, parse_extrato_caixa
 
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
+def _parse_ids(val) -> list:
+    """Garante que campos JSON do SQLite sejam sempre lista Python."""
+    if isinstance(val, list):
+        return val
+    if isinstance(val, str):
+        try:
+            return json.loads(val)
+        except Exception:
+            return []
+    return []
+
+
+# ── Pydantic models ────────────────────────────────────────────────────────────
 
 class FinanceiroRecord(BaseModel):
     id: int = 0
@@ -18,17 +38,19 @@ class FinanceiroRecord(BaseModel):
     observacao: str = ""
     modalidade: str = ""
     recebedor: str = ""
-    ids_contabil: List[int] = []
+    ids_parcela: List[int] = []
 
 
-class ContabilOption(BaseModel):
+class ParcelaOption(BaseModel):
     id: int = 0
     label: str = ""
 
 
+# ── State ──────────────────────────────────────────────────────────────────────
+
 class FinanceiroState(AuthState):
     records: List[FinanceiroRecord] = []
-    contabil_options: List[ContabilOption] = []
+    parcela_options: List[ParcelaOption] = []
 
     dialog_open: bool = False
     editing_id: int = 0
@@ -41,9 +63,8 @@ class FinanceiroState(AuthState):
     f_observacao: str = ""
     f_modalidade: str = ""
     f_recebedor: str = ""
-    f_ids_contabil: List[int] = []
+    f_ids_parcela: List[int] = []
 
-    # --- Filtros ---
     filtro_data_inicio: str = ""
     filtro_data_fim: str = ""
     filtro_recebedor: str = ""
@@ -53,6 +74,12 @@ class FinanceiroState(AuthState):
     total_geral: float = 0.0
     total_mes: float = 0.0
     total_ano: float = 0.0
+
+    import_dialog_open: bool = False
+    import_step: str = "upload"
+    import_transacoes: List[TransacaoImport] = []
+    import_conta: str = ""
+    import_error: str = ""
 
     @rx.var
     def total_geral_fmt(self) -> str:
@@ -66,32 +93,54 @@ class FinanceiroState(AuthState):
     def total_ano_fmt(self) -> str:
         return f"R$ {self.total_ano:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
-    # --- Importação de extrato ---
-    import_dialog_open: bool = False
-    import_step: str = "upload"   # "upload" | "loading" | "preview"
-    import_transacoes: List[TransacaoImport] = []
-    import_conta: str = ""
-    import_error: str = ""
-
     def on_page_load(self):
         if not self.is_logged_in:
             return rx.redirect("/login")
-        self._load_contabil_options()
+        self._load_parcela_options()
         self._load_records()
 
-    def _load_contabil_options(self):
+    def _load_parcela_options(self, also_include_ids: List[int] = None):
+        also_include_ids = also_include_ids or []
         with rx.session() as session:
-            rows = session.exec(select(Contabil).order_by(Contabil.data.desc())).all()
-            self.contabil_options = [
-                ContabilOption(
-                    id=r.id_contabil or 0,
-                    label=f"#{r.id_contabil} — {r.fornecedor} R${r.valor:.2f} ({r.data})",
+            if also_include_ids:
+                parcelas = session.exec(
+                    select(Parcela)
+                    .where(
+                        (Parcela.id_financeiro == None)
+                        | (Parcela.id_parcela.in_(also_include_ids))
+                    )
+                    .order_by(Parcela.data_vencimento)
+                ).all()
+            else:
+                parcelas = session.exec(
+                    select(Parcela)
+                    .where(Parcela.id_financeiro == None)
+                    .order_by(Parcela.data_vencimento)
+                ).all()
+
+            nota_ids = list(set(p.id_nota for p in parcelas))
+            notas: dict = {}
+            if nota_ids:
+                for n in session.exec(
+                    select(Nota).where(Nota.id_nota.in_(nota_ids))
+                ).all():
+                    notas[n.id_nota] = n
+
+            self.parcela_options = [
+                ParcelaOption(
+                    id=p.id_parcela or 0,
+                    label=(
+                        f"#{p.id_parcela} — "
+                        f"{notas[p.id_nota].fornecedor if p.id_nota in notas else '?'} — "
+                        f"R${p.valor:.2f} — "
+                        f"Parc.{p.num_parcela}/{p.total_parcelas} — "
+                        f"Vence {p.data_vencimento}"
+                    ),
                 )
-                for r in rows
+                for p in parcelas
             ]
 
     def _load_records(self):
-        import datetime
         hoje = datetime.date.today()
         mes_atual = hoje.strftime("%Y-%m")
         ano_atual = hoje.strftime("%Y")
@@ -108,9 +157,7 @@ class FinanceiroState(AuthState):
             if self.filtro_data_fim:
                 query = query.where(Financeiro.data <= self.filtro_data_fim)
             if self.filtro_recebedor:
-                query = query.where(
-                    Financeiro.recebedor.ilike(f"%{self.filtro_recebedor}%")
-                )
+                query = query.where(Financeiro.recebedor.ilike(f"%{self.filtro_recebedor}%"))
             if self.filtro_valor_min:
                 try:
                     query = query.where(
@@ -138,38 +185,48 @@ class FinanceiroState(AuthState):
                     observacao=r.observacao,
                     modalidade=r.modalidade,
                     recebedor=r.recebedor,
-                    ids_contabil=r.ids_contabil or [],
+                    ids_parcela=_parse_ids(r.ids_parcela),
                 )
                 for r in rows
             ]
 
-    def _sync_contabil_links(self, financeiro_id: int, ids_contabil: List[int], session):
-        all_contabil = session.exec(select(Contabil)).all()
-        for c in all_contabil:
-            ids = list(c.ids_financeiro or [])
-            if c.id_contabil in ids_contabil:
-                if financeiro_id not in ids:
-                    ids.append(financeiro_id)
-                    c.ids_financeiro = ids
-                    session.add(c)
-            else:
-                if financeiro_id in ids:
-                    ids.remove(financeiro_id)
-                    c.ids_financeiro = ids
-                    session.add(c)
+    def _sync_parcela_links(self, financeiro_id: int, ids_parcela: List[int], session):
+        # Remove links antigos para este financeiro
+        old_linked = session.exec(
+            select(Parcela).where(Parcela.id_financeiro == financeiro_id)
+        ).all()
+        affected_notas: set = set()
+        for p in old_linked:
+            if p.id_parcela not in ids_parcela:
+                p.id_financeiro = None
+                session.add(p)
+            affected_notas.add(p.id_nota)
 
-        for c in all_contabil:
-            if c.id_contabil in ids_contabil:
-                fins = session.exec(
-                    select(Financeiro).where(
-                        Financeiro.id_financeiro.in_(c.ids_financeiro or [])
-                    )
+        # Adiciona novos links
+        for p_id in ids_parcela:
+            p = session.get(Parcela, p_id)
+            if p:
+                p.id_financeiro = financeiro_id
+                session.add(p)
+                affected_notas.add(p.id_nota)
+
+        # Atualiza ids_parcela no registro Financeiro
+        fin = session.get(Financeiro, financeiro_id)
+        if fin:
+            fin.ids_parcela = list(ids_parcela)
+            session.add(fin)
+
+        # Recalcula quitado nas Notas afetadas
+        for nota_id in affected_notas:
+            nota = session.get(Nota, nota_id)
+            if nota:
+                parcelas = session.exec(
+                    select(Parcela).where(Parcela.id_nota == nota_id)
                 ).all()
-                c.quitado = sum(f.valor_sitio for f in fins) >= c.valor
-                session.add(c)
+                nota.quitado = bool(parcelas) and all(p.id_financeiro is not None for p in parcelas)
+                session.add(nota)
 
     def open_new(self):
-        import datetime
         self.editing_id = 0
         self.f_data = datetime.date.today().isoformat()
         self.f_banco_origem = ""
@@ -179,7 +236,8 @@ class FinanceiroState(AuthState):
         self.f_observacao = ""
         self.f_modalidade = ""
         self.f_recebedor = ""
-        self.f_ids_contabil = []
+        self.f_ids_parcela = []
+        self._load_parcela_options()
         self.dialog_open = True
 
     def open_edit(self, rec: FinanceiroRecord):
@@ -192,7 +250,8 @@ class FinanceiroState(AuthState):
         self.f_observacao = rec.observacao
         self.f_modalidade = rec.modalidade
         self.f_recebedor = rec.recebedor
-        self.f_ids_contabil = list(rec.ids_contabil)
+        self.f_ids_parcela = list(rec.ids_parcela)
+        self._load_parcela_options(also_include_ids=list(rec.ids_parcela))
         self.dialog_open = True
 
     def close_dialog(self):
@@ -201,63 +260,22 @@ class FinanceiroState(AuthState):
     def set_dialog_open(self, v: bool):
         self.dialog_open = v
 
-    def set_f_data(self, v: str):
-        self.f_data = v
+    def set_f_data(self, v: str): self.f_data = v
+    def set_f_banco_origem(self, v: str): self.f_banco_origem = v
+    def set_f_conta(self, v: str): self.f_conta = v
+    def set_f_valor_extrato(self, v: str): self.f_valor_extrato = v
+    def set_f_valor_sitio(self, v: str): self.f_valor_sitio = v
+    def set_f_observacao(self, v: str): self.f_observacao = v
+    def set_f_modalidade(self, v: str): self.f_modalidade = v
+    def set_f_recebedor(self, v: str): self.f_recebedor = v
 
-    def set_f_banco_origem(self, v: str):
-        self.f_banco_origem = v
+    def set_filtro_data_inicio(self, v: str): self.filtro_data_inicio = v
+    def set_filtro_data_fim(self, v: str): self.filtro_data_fim = v
+    def set_filtro_recebedor(self, v: str): self.filtro_recebedor = v
+    def set_filtro_valor_min(self, v: str): self.filtro_valor_min = v
+    def set_filtro_valor_max(self, v: str): self.filtro_valor_max = v
 
-    def set_f_conta(self, v: str):
-        self.f_conta = v
-
-    def set_f_valor_extrato(self, v: str):
-        self.f_valor_extrato = v
-
-    def set_f_valor_sitio(self, v: str):
-        self.f_valor_sitio = v
-
-    def set_f_observacao(self, v: str):
-        self.f_observacao = v
-
-    def set_f_modalidade(self, v: str):
-        self.f_modalidade = v
-
-    def set_f_recebedor(self, v: str):
-        self.f_recebedor = v
-
-    def toggle_contabil(self, c_id: int):
-        if c_id in self.f_ids_contabil:
-            self.f_ids_contabil = [x for x in self.f_ids_contabil if x != c_id]
-        else:
-            self.f_ids_contabil = [*self.f_ids_contabil, c_id]
-
-    # --- Métodos de importação de extrato ---
-
-    def set_import_dialog_open(self, v: bool):
-        self.import_dialog_open = v
-        if not v:
-            self.import_step = "upload"
-            self.import_transacoes = []
-            self.import_error = ""
-
-    # Setters dos filtros
-    def set_filtro_data_inicio(self, v: str):
-        self.filtro_data_inicio = v
-
-    def set_filtro_data_fim(self, v: str):
-        self.filtro_data_fim = v
-
-    def set_filtro_recebedor(self, v: str):
-        self.filtro_recebedor = v
-
-    def set_filtro_valor_min(self, v: str):
-        self.filtro_valor_min = v
-
-    def set_filtro_valor_max(self, v: str):
-        self.filtro_valor_max = v
-
-    def aplicar_filtros(self):
-        self._load_records()
+    def aplicar_filtros(self): self._load_records()
 
     def limpar_filtros(self):
         self.filtro_data_inicio = ""
@@ -267,11 +285,21 @@ class FinanceiroState(AuthState):
         self.filtro_valor_max = ""
         self._load_records()
 
-    def set_import_conta(self, v: str):
-        self.import_conta = v
+    def toggle_parcela(self, p_id: int):
+        if p_id in self.f_ids_parcela:
+            self.f_ids_parcela = [x for x in self.f_ids_parcela if x != p_id]
+        else:
+            self.f_ids_parcela = [*self.f_ids_parcela, p_id]
 
-    def set_import_step(self, v: str):
-        self.import_step = v
+    def set_import_dialog_open(self, v: bool):
+        self.import_dialog_open = v
+        if not v:
+            self.import_step = "upload"
+            self.import_transacoes = []
+            self.import_error = ""
+
+    def set_import_conta(self, v: str): self.import_conta = v
+    def set_import_step(self, v: str): self.import_step = v
 
     def open_import(self):
         self.import_step = "upload"
@@ -301,16 +329,6 @@ class FinanceiroState(AuthState):
                 item.selecionado = not item.selecionado
         self.import_transacoes = list(self.import_transacoes)
 
-    def selecionar_todos(self):
-        for item in self.import_transacoes:
-            item.selecionado = True
-        self.import_transacoes = list(self.import_transacoes)
-
-    def desselecionar_todos(self):
-        for item in self.import_transacoes:
-            item.selecionado = False
-        self.import_transacoes = list(self.import_transacoes)
-
     def toggle_todas(self):
         todas = all(t.selecionado for t in self.import_transacoes)
         for item in self.import_transacoes:
@@ -336,7 +354,7 @@ class FinanceiroState(AuthState):
                         observacao="",
                         modalidade=t.modalidade,
                         recebedor=t.recebedor,
-                        ids_contabil=[],
+                        ids_parcela=[],
                     ))
             session.commit()
         self.import_dialog_open = False
@@ -362,10 +380,9 @@ class FinanceiroState(AuthState):
                     rec.observacao = self.f_observacao
                     rec.modalidade = self.f_modalidade
                     rec.recebedor = self.f_recebedor
-                    rec.ids_contabil = list(self.f_ids_contabil)
                     session.add(rec)
                     session.commit()
-                    self._sync_contabil_links(self.editing_id, list(self.f_ids_contabil), session)
+                    self._sync_parcela_links(self.editing_id, list(self.f_ids_parcela), session)
                     session.commit()
             else:
                 rec = Financeiro(
@@ -377,13 +394,13 @@ class FinanceiroState(AuthState):
                     observacao=self.f_observacao,
                     modalidade=self.f_modalidade,
                     recebedor=self.f_recebedor,
-                    ids_contabil=list(self.f_ids_contabil),
+                    ids_parcela=[],
                 )
                 session.add(rec)
                 session.commit()
                 session.refresh(rec)
                 if rec.id_financeiro:
-                    self._sync_contabil_links(rec.id_financeiro, list(self.f_ids_contabil), session)
+                    self._sync_parcela_links(rec.id_financeiro, list(self.f_ids_parcela), session)
                     session.commit()
 
         self.dialog_open = False
@@ -391,14 +408,16 @@ class FinanceiroState(AuthState):
 
     def delete(self, rec_id: int):
         with rx.session() as session:
+            self._sync_parcela_links(rec_id, [], session)
+            session.commit()
             rec = session.get(Financeiro, rec_id)
             if rec:
-                self._sync_contabil_links(rec_id, [], session)
-                session.commit()
                 session.delete(rec)
-                session.commit()
+            session.commit()
         self._load_records()
 
+
+# ── UI ─────────────────────────────────────────────────────────────────────────
 
 def _form_field(label: str, component: rx.Component) -> rx.Component:
     return rx.box(
@@ -413,21 +432,13 @@ def _financeiro_form() -> rx.Component:
         rx.grid(
             _form_field(
                 "Data",
-                rx.input(
-                    type="date",
-                    value=FinanceiroState.f_data,
-                    on_change=FinanceiroState.set_f_data,
-                    width="100%",
-                ),
+                rx.input(type="date", value=FinanceiroState.f_data,
+                         on_change=FinanceiroState.set_f_data, width="100%"),
             ),
             _form_field(
                 "Banco de Origem",
-                rx.input(
-                    placeholder="Ex: Caixa, Bradesco",
-                    value=FinanceiroState.f_banco_origem,
-                    on_change=FinanceiroState.set_f_banco_origem,
-                    width="100%",
-                ),
+                rx.input(placeholder="Ex: Caixa, Bradesco", value=FinanceiroState.f_banco_origem,
+                         on_change=FinanceiroState.set_f_banco_origem, width="100%"),
             ),
             columns="2",
             spacing="3",
@@ -436,12 +447,8 @@ def _financeiro_form() -> rx.Component:
         rx.grid(
             _form_field(
                 "Conta",
-                rx.input(
-                    placeholder="Número da conta",
-                    value=FinanceiroState.f_conta,
-                    on_change=FinanceiroState.set_f_conta,
-                    width="100%",
-                ),
+                rx.input(placeholder="Número da conta", value=FinanceiroState.f_conta,
+                         on_change=FinanceiroState.set_f_conta, width="100%"),
             ),
             columns="2",
             spacing="3",
@@ -450,21 +457,13 @@ def _financeiro_form() -> rx.Component:
         rx.grid(
             _form_field(
                 "Valor da Transação no Extrato (R$)",
-                rx.input(
-                    placeholder="0.00",
-                    value=FinanceiroState.f_valor_extrato,
-                    on_change=FinanceiroState.set_f_valor_extrato,
-                    width="100%",
-                ),
+                rx.input(placeholder="0.00", value=FinanceiroState.f_valor_extrato,
+                         on_change=FinanceiroState.set_f_valor_extrato, width="100%"),
             ),
             _form_field(
                 "Valor Conta Sítio (R$)",
-                rx.input(
-                    placeholder="0.00",
-                    value=FinanceiroState.f_valor_sitio,
-                    on_change=FinanceiroState.set_f_valor_sitio,
-                    width="100%",
-                ),
+                rx.input(placeholder="0.00", value=FinanceiroState.f_valor_sitio,
+                         on_change=FinanceiroState.set_f_valor_sitio, width="100%"),
             ),
             columns="2",
             spacing="3",
@@ -483,12 +482,8 @@ def _financeiro_form() -> rx.Component:
             ),
             _form_field(
                 "Recebedor",
-                rx.input(
-                    placeholder="Nome do recebedor",
-                    value=FinanceiroState.f_recebedor,
-                    on_change=FinanceiroState.set_f_recebedor,
-                    width="100%",
-                ),
+                rx.input(placeholder="Nome do recebedor", value=FinanceiroState.f_recebedor,
+                         on_change=FinanceiroState.set_f_recebedor, width="100%"),
             ),
             columns="2",
             spacing="3",
@@ -505,22 +500,17 @@ def _financeiro_form() -> rx.Component:
             ),
         ),
         rx.cond(
-            FinanceiroState.contabil_options.length() > 0,
+            FinanceiroState.parcela_options.length() > 0,
             rx.box(
-                rx.text(
-                    "Vincular a Registros Contábeis",
-                    size="1",
-                    font_weight="500",
-                    color="#1e293b",
-                    margin_bottom="6px",
-                ),
+                rx.text("Vincular a Parcelas", size="1", font_weight="500",
+                        color="#1e293b", margin_bottom="6px"),
                 rx.vstack(
                     rx.foreach(
-                        FinanceiroState.contabil_options,
+                        FinanceiroState.parcela_options,
                         lambda opt: rx.hstack(
                             rx.checkbox(
-                                checked=FinanceiroState.f_ids_contabil.contains(opt.id),
-                                on_change=lambda _: FinanceiroState.toggle_contabil(opt.id),
+                                checked=FinanceiroState.f_ids_parcela.contains(opt.id),
+                                on_change=lambda _: FinanceiroState.toggle_parcela(opt.id),
                             ),
                             rx.text(opt.label, size="1"),
                             spacing="2",
@@ -528,7 +518,7 @@ def _financeiro_form() -> rx.Component:
                         ),
                     ),
                     spacing="1",
-                    max_height="150px",
+                    max_height="180px",
                     overflow_y="auto",
                     padding="0.5em",
                     border="1px solid #e2e8f0",
@@ -536,7 +526,13 @@ def _financeiro_form() -> rx.Component:
                 ),
                 width="100%",
             ),
-            rx.box(),
+            rx.callout(
+                "Não há parcelas pendentes para vincular.",
+                icon="info",
+                color_scheme="gray",
+                variant="soft",
+                size="1",
+            ),
         ),
         spacing="3",
         width="100%",
@@ -552,11 +548,7 @@ def _table_row(rec: FinanceiroRecord) -> rx.Component:
         rx.table.cell(rx.badge(rec.modalidade, variant="soft", size="1")),
         rx.table.cell(rec.observacao),
         rx.table.cell(
-            rx.text(
-                rec.ids_contabil.length().to_string() + " vínculo(s)",
-                size="1",
-                color="#475569",
-            )
+            rx.text(rec.ids_parcela.length().to_string() + " parcela(s)", size="1", color="#475569")
         ),
         rx.table.cell(
             rx.hstack(
@@ -593,34 +585,20 @@ def _import_dialog() -> rx.Component:
         ),
         rx.dialog.content(
             rx.dialog.title("Importar Extrato Bancário"),
-            # Step: upload
             rx.cond(
                 FinanceiroState.import_step == "upload",
                 rx.vstack(
                     rx.cond(
                         FinanceiroState.import_error != "",
-                        rx.callout(
-                            FinanceiroState.import_error,
-                            icon="circle-alert",
-                            color="red",
-                            variant="soft",
-                            width="100%",
-                        ),
+                        rx.callout(FinanceiroState.import_error, icon="circle-alert",
+                                   color="red", variant="soft", width="100%"),
                         rx.box(),
                     ),
                     rx.upload(
                         rx.vstack(
                             rx.icon("upload", size=36, color="#94a3b8"),
-                            rx.text(
-                                "Arraste o PDF ou clique para selecionar",
-                                size="3",
-                                color="#475569",
-                            ),
-                            rx.text(
-                                "Caixa Econômica Federal — Extrato por período",
-                                size="1",
-                                color="#94a3b8",
-                            ),
+                            rx.text("Arraste o PDF ou clique para selecionar", size="3", color="#475569"),
+                            rx.text("Caixa Econômica Federal — Extrato por período", size="1", color="#94a3b8"),
                             align="center",
                             spacing="2",
                             padding="2em",
@@ -636,16 +614,10 @@ def _import_dialog() -> rx.Component:
                     ),
                     rx.hstack(
                         rx.spacer(),
+                        rx.button("Cancelar", variant="soft", color_scheme="gray",
+                                  on_click=FinanceiroState.set_import_dialog_open(False)),
                         rx.button(
-                            "Cancelar",
-                            variant="soft",
-                            color_scheme="gray",
-                            on_click=FinanceiroState.set_import_dialog_open(False),
-                        ),
-                        rx.button(
-                            rx.icon("scan", size=14),
-                            "Processar PDF",
-                            color_scheme="violet",
+                            rx.icon("scan", size=14), "Processar PDF", color_scheme="violet",
                             on_click=FinanceiroState.handle_upload(
                                 rx.upload_files(upload_id="extrato_upload")
                             ),
@@ -658,22 +630,16 @@ def _import_dialog() -> rx.Component:
                     width="100%",
                 ),
             ),
-            # Step: loading
             rx.cond(
                 FinanceiroState.import_step == "loading",
                 rx.vstack(
                     rx.spinner(size="3"),
-                    rx.text(
-                        "Processando o extrato com IA...",
-                        size="3",
-                        color="#475569",
-                    ),
+                    rx.text("Processando o extrato com IA...", size="3", color="#475569"),
                     align="center",
                     padding="3em",
                     spacing="3",
                 ),
             ),
-            # Step: preview
             rx.cond(
                 FinanceiroState.import_step == "preview",
                 rx.vstack(
@@ -688,13 +654,9 @@ def _import_dialog() -> rx.Component:
                             ),
                             rx.box(
                                 rx.text("Conta:", size="1", color="#64748b"),
-                                rx.input(
-                                    value=FinanceiroState.import_conta,
-                                    on_change=FinanceiroState.set_import_conta,
-                                    placeholder="Número da conta",
-                                    size="1",
-                                    width="180px",
-                                ),
+                                rx.input(value=FinanceiroState.import_conta,
+                                         on_change=FinanceiroState.set_import_conta,
+                                         placeholder="Número da conta", size="1", width="180px"),
                                 display="flex",
                                 gap="0.5em",
                                 align_items="center",
@@ -728,24 +690,16 @@ def _import_dialog() -> rx.Component:
                                     FinanceiroState.import_transacoes,
                                     lambda t: rx.table.row(
                                         rx.table.cell(
-                                            rx.checkbox(
-                                                checked=t.selecionado,
-                                                on_change=lambda _: FinanceiroState.toggle_transacao(t.idx),
-                                            )
+                                            rx.checkbox(checked=t.selecionado,
+                                                        on_change=lambda _: FinanceiroState.toggle_transacao(t.idx))
                                         ),
                                         rx.table.cell(rx.text(t.data, size="1")),
                                         rx.table.cell(rx.text(t.historico, size="1", color="#475569")),
                                         rx.table.cell(rx.text(t.recebedor, size="1")),
                                         rx.table.cell(
-                                            rx.text(
-                                                "R$ " + t.valor.to_string(),
-                                                size="1",
-                                                font_weight="500",
-                                            )
+                                            rx.text("R$ " + t.valor.to_string(), size="1", font_weight="500")
                                         ),
-                                        rx.table.cell(
-                                            rx.badge(t.modalidade, variant="soft", size="1")
-                                        ),
+                                        rx.table.cell(rx.badge(t.modalidade, variant="soft", size="1")),
                                     ),
                                 )
                             ),
@@ -759,18 +713,10 @@ def _import_dialog() -> rx.Component:
                     ),
                     rx.hstack(
                         rx.spacer(),
-                        rx.button(
-                            "Voltar",
-                            variant="soft",
-                            color_scheme="gray",
-                            on_click=FinanceiroState.set_import_step("upload"),
-                        ),
-                        rx.button(
-                            rx.icon("download", size=14),
-                            "Importar Selecionados",
-                            color_scheme="green",
-                            on_click=FinanceiroState.confirmar_importacao,
-                        ),
+                        rx.button("Voltar", variant="soft", color_scheme="gray",
+                                  on_click=FinanceiroState.set_import_step("upload")),
+                        rx.button(rx.icon("download", size=14), "Importar Selecionados",
+                                  color_scheme="green", on_click=FinanceiroState.confirmar_importacao),
                         spacing="2",
                         margin_top="0.75em",
                         width="100%",
@@ -798,24 +744,14 @@ def _filtros_panel() -> rx.Component:
             rx.grid(
                 rx.box(
                     rx.text("Data inicial", size="1", color="#475569", margin_bottom="3px"),
-                    rx.input(
-                        type="date",
-                        value=FinanceiroState.filtro_data_inicio,
-                        on_change=FinanceiroState.set_filtro_data_inicio,
-                        width="100%",
-                        size="2",
-                    ),
+                    rx.input(type="date", value=FinanceiroState.filtro_data_inicio,
+                             on_change=FinanceiroState.set_filtro_data_inicio, width="100%", size="2"),
                     width="100%",
                 ),
                 rx.box(
                     rx.text("Data final", size="1", color="#475569", margin_bottom="3px"),
-                    rx.input(
-                        type="date",
-                        value=FinanceiroState.filtro_data_fim,
-                        on_change=FinanceiroState.set_filtro_data_fim,
-                        width="100%",
-                        size="2",
-                    ),
+                    rx.input(type="date", value=FinanceiroState.filtro_data_fim,
+                             on_change=FinanceiroState.set_filtro_data_fim, width="100%", size="2"),
                     width="100%",
                 ),
                 rx.box(
@@ -834,44 +770,23 @@ def _filtros_panel() -> rx.Component:
                 ),
                 rx.box(
                     rx.text("Valor mínimo (R$)", size="1", color="#475569", margin_bottom="3px"),
-                    rx.input(
-                        placeholder="0,00",
-                        value=FinanceiroState.filtro_valor_min,
-                        on_change=FinanceiroState.set_filtro_valor_min,
-                        width="100%",
-                        size="2",
-                    ),
+                    rx.input(placeholder="0,00", value=FinanceiroState.filtro_valor_min,
+                             on_change=FinanceiroState.set_filtro_valor_min, width="100%", size="2"),
                     width="100%",
                 ),
                 rx.box(
                     rx.text("Valor máximo (R$)", size="1", color="#475569", margin_bottom="3px"),
-                    rx.input(
-                        placeholder="0,00",
-                        value=FinanceiroState.filtro_valor_max,
-                        on_change=FinanceiroState.set_filtro_valor_max,
-                        width="100%",
-                        size="2",
-                    ),
+                    rx.input(placeholder="0,00", value=FinanceiroState.filtro_valor_max,
+                             on_change=FinanceiroState.set_filtro_valor_max, width="100%", size="2"),
                     width="100%",
                 ),
                 rx.hstack(
-                    rx.button(
-                        rx.icon("search", size=14),
-                        "Filtrar",
-                        on_click=FinanceiroState.aplicar_filtros,
-                        color_scheme="blue",
-                        size="2",
-                        width="100%",
-                    ),
-                    rx.button(
-                        rx.icon("x", size=14),
-                        "Limpar",
-                        on_click=FinanceiroState.limpar_filtros,
-                        variant="soft",
-                        color_scheme="gray",
-                        size="2",
-                        width="100%",
-                    ),
+                    rx.button(rx.icon("search", size=14), "Filtrar",
+                              on_click=FinanceiroState.aplicar_filtros,
+                              color_scheme="blue", size="2", width="100%"),
+                    rx.button(rx.icon("x", size=14), "Limpar",
+                              on_click=FinanceiroState.limpar_filtros,
+                              variant="soft", color_scheme="gray", size="2", width="100%"),
                     spacing="2",
                     width="100%",
                     align_self="end",
@@ -934,17 +849,9 @@ def financeiro_page() -> rx.Component:
                         _financeiro_form(),
                         rx.hstack(
                             rx.spacer(),
-                            rx.button(
-                                "Cancelar",
-                                variant="soft",
-                                color_scheme="gray",
-                                on_click=FinanceiroState.close_dialog,
-                            ),
-                            rx.button(
-                                "Salvar",
-                                on_click=FinanceiroState.save,
-                                color_scheme="green",
-                            ),
+                            rx.button("Cancelar", variant="soft", color_scheme="gray",
+                                      on_click=FinanceiroState.close_dialog),
+                            rx.button("Salvar", on_click=FinanceiroState.save, color_scheme="green"),
                             spacing="2",
                             margin_top="1em",
                         ),
@@ -967,13 +874,11 @@ def financeiro_page() -> rx.Component:
                             rx.table.column_header_cell("Vl. Sítio", color="#334155"),
                             rx.table.column_header_cell("Modalidade", color="#334155"),
                             rx.table.column_header_cell("Observação", color="#334155"),
-                            rx.table.column_header_cell("Vínculos", color="#334155"),
+                            rx.table.column_header_cell("Parcelas", color="#334155"),
                             rx.table.column_header_cell(""),
                         )
                     ),
-                    rx.table.body(
-                        rx.foreach(FinanceiroState.records, _table_row),
-                    ),
+                    rx.table.body(rx.foreach(FinanceiroState.records, _table_row)),
                     width="100%",
                 ),
                 width="100%",
