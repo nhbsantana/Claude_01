@@ -20,10 +20,6 @@ class Nota(SQLModel, table=True):
     responsavel: str = ""
     reembolsado: bool = False
     quitado: bool = False
-    classificacao_1: str = ""
-    classificacao_2: str = ""
-    classificacao_3: str = ""
-    classificacao_4: str = ""
     ids_parcela: List[int] = Field(default_factory=list, sa_column=Column(JSON))
 
 

@@ -68,10 +68,6 @@ class NotaRecord(BaseModel):
     quitado: bool = False
     status: str = "pendente"
     observacao: str = ""
-    classificacao_1: str = ""
-    classificacao_2: str = ""
-    classificacao_3: str = ""
-    classificacao_4: str = ""
     ids_parcela: List[int] = []
     num_itens: int = 0
 
@@ -322,10 +318,6 @@ class NotasState(AuthState):
                     quitado=r.quitado,
                     status=_compute_status(parcelas_map.get(r.id_nota, []), hoje_str),
                     observacao=r.observacao,
-                    classificacao_1=r.classificacao_1,
-                    classificacao_2=r.classificacao_2,
-                    classificacao_3=r.classificacao_3,
-                    classificacao_4=r.classificacao_4,
                     ids_parcela=_parse_ids(r.ids_parcela),
                     num_itens=itens_count.get(r.id_nota, 0),
                 )
@@ -458,10 +450,10 @@ class NotasState(AuthState):
         self.f_forma_pagamento = rec.forma_pagamento
         self.f_responsavel = rec.responsavel
         self.f_reembolsado = rec.reembolsado
-        self.f_classificacao_1 = rec.classificacao_1
-        self.f_classificacao_2 = rec.classificacao_2
-        self.f_classificacao_3 = rec.classificacao_3
-        self.f_classificacao_4 = rec.classificacao_4
+        self.f_classificacao_1 = ""
+        self.f_classificacao_2 = ""
+        self.f_classificacao_3 = ""
+        self.f_classificacao_4 = ""
         self.f_tipo_pagamento = rec.tipo_pagamento
         self.f_data_vencimento = ""
         self.f_num_parcelas = 2
@@ -667,10 +659,6 @@ class NotasState(AuthState):
                     nota.tipo_pagamento = self.f_tipo_pagamento
                     nota.responsavel = self.f_responsavel
                     nota.reembolsado = self.f_reembolsado
-                    nota.classificacao_1 = self.f_classificacao_1
-                    nota.classificacao_2 = self.f_classificacao_2
-                    nota.classificacao_3 = self.f_classificacao_3
-                    nota.classificacao_4 = self.f_classificacao_4
                     session.add(nota)
                     session.commit()
 
@@ -697,10 +685,6 @@ class NotasState(AuthState):
                     tipo_pagamento=self.f_tipo_pagamento,
                     responsavel=self.f_responsavel,
                     reembolsado=self.f_reembolsado,
-                    classificacao_1=self.f_classificacao_1,
-                    classificacao_2=self.f_classificacao_2,
-                    classificacao_3=self.f_classificacao_3,
-                    classificacao_4=self.f_classificacao_4,
                     ids_parcela=[],
                 )
                 session.add(nota)
@@ -885,10 +869,6 @@ class NotasState(AuthState):
                 tipo_pagamento="à vista",
                 responsavel="",
                 reembolsado=False,
-                classificacao_1="",
-                classificacao_2="",
-                classificacao_3="",
-                classificacao_4="",
                 ids_parcela=[],
             )
             session.add(nota)
@@ -1412,10 +1392,7 @@ def _nota_table_row(rec: NotaRecord) -> rx.Component:
             rx.text(f"R$ {rec.valor_total:.2f}", size="2", font_weight="500")
         ),
         rx.table.cell(rx.text(rec.num_itens.to_string(), size="2", color="#64748b")),
-        rx.table.cell(rec.classificacao_1, white_space="nowrap"),
-        rx.table.cell(rec.classificacao_2, white_space="nowrap"),
-        rx.table.cell(rec.classificacao_3, white_space="nowrap"),
-        rx.table.cell(rec.classificacao_4, white_space="nowrap"),
+        rx.table.cell(rec.forma_pagamento),
         rx.table.cell(_bool_badge(rec.reembolsado, "Sim", "Não")),
         rx.table.cell(rx.badge(rec.tipo_pagamento, variant="outline", size="1")),
         rx.table.cell(_status_badge(rec.status)),
@@ -1448,10 +1425,7 @@ def _notas_tab() -> rx.Component:
                         rx.table.column_header_cell("Fornecedor", color="#334155"),
                         rx.table.column_header_cell("Total", color="#334155"),
                         rx.table.column_header_cell("Itens", color="#334155"),
-                        rx.table.column_header_cell("Cl.1", color="#334155"),
-                        rx.table.column_header_cell("Cl.2", color="#334155"),
-                        rx.table.column_header_cell("Cl.3", color="#334155"),
-                        rx.table.column_header_cell("Cl.4", color="#334155"),
+                        rx.table.column_header_cell("Forma Pgto.", color="#334155"),
                         rx.table.column_header_cell("Reemb.", color="#334155"),
                         rx.table.column_header_cell("Tipo Pgto.", color="#334155"),
                         rx.table.column_header_cell("Status", color="#334155"),

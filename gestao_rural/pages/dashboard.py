@@ -4,7 +4,7 @@ from sqlmodel import select
 import plotly.graph_objects as go
 import reflex as rx
 from gestao_rural.auth import AuthState
-from gestao_rural.models import Nota, Financeiro
+from gestao_rural.models import Nota, Financeiro, ItemNota
 from gestao_rural.components.layout import page_layout
 
 
@@ -220,17 +220,19 @@ class DashboardState(AuthState):
         with rx.session() as session:
             n_all = session.exec(select(Nota)).all()
             f_all = session.exec(select(Financeiro)).all()
+            i_all = session.exec(select(ItemNota)).all()
 
             n = [r for r in n_all if r.data.startswith(prefix)] if prefix else list(n_all)
             f = [r for r in f_all if r.data.startswith(prefix)] if prefix else list(f_all)
+            i = [r for r in i_all if r.data.startswith(prefix)] if prefix else list(i_all)
 
             self.total_contabil = round(sum(r.valor_total for r in n), 2)
             self.total_pago = round(sum(r.valor_sitio for r in f), 2)
 
-        self.chart_class1 = _build_chart_data(n, "classificacao_1")
-        self.chart_class2 = _build_chart_data(n, "classificacao_2")
-        self.chart_class3 = _build_chart_data(n, "classificacao_3")
-        self.chart_class4 = _build_chart_data(n, "classificacao_4")
+        self.chart_class1 = _build_chart_data(i, "classificacao_1")
+        self.chart_class2 = _build_chart_data(i, "classificacao_2")
+        self.chart_class3 = _build_chart_data(i, "classificacao_3")
+        self.chart_class4 = _build_chart_data(i, "classificacao_4")
 
     def set_periodo(self, v: str):
         self.periodo = v

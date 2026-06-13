@@ -1,7 +1,7 @@
 import os
 
 import bcrypt
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlmodel import SQLModel, Session, select
 from dotenv import load_dotenv
 
@@ -20,24 +20,12 @@ def _get_engine():
     return create_engine(db_url)
 
 
-def _migrate(engine) -> None:
-    """Adiciona colunas novas ao item_nota sem destruir dados existentes."""
-    with engine.connect() as conn:
-        for col in ["classificacao_1", "classificacao_2", "classificacao_3", "classificacao_4"]:
-            try:
-                conn.execute(text(f"ALTER TABLE item_nota ADD COLUMN {col} VARCHAR DEFAULT ''"))
-                conn.commit()
-            except Exception:
-                pass  # coluna já existe ou tabela ainda não existe (create_all cuida disso)
-
-
 def init_db() -> None:
     from gestao_rural.models import (  # noqa: F401
         Nota, Financeiro, Parcela, ClassificacaoOpcoes, Usuario, ItemNota,
     )
     engine = _get_engine()
     SQLModel.metadata.create_all(engine)
-    _migrate(engine)
 
     with Session(engine) as session:
         _seed_classificacoes(session)
