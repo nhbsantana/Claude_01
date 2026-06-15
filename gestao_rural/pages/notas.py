@@ -7,12 +7,14 @@ from sqlmodel import select
 import reflex as rx
 
 from gestao_rural.auth import AuthState
-from gestao_rural.models import Nota, Parcela, ClassificacaoOpcoes, ItemNota, Financeiro
+from gestao_rural.models import Nota, Parcela, ClassificacaoOpcoes, ItemNota, Financeiro, Fornecedor
 from gestao_rural.nota_parser import ItemNotaImport, parse_nota_fiscal
 from gestao_rural.components.layout import page_layout
 
 
-UNIDADES = ["un", "kg", "g", "t", "L", "mL", "saco", "cx", "m", "m²", "m³", "hora"]
+UNIDADES = ["un", "pc", "kg", "g", "t", "L", "mL", "saco", "cx", "m", "m²", "m³", "hora"]
+
+FORMAS_PAGAMENTO = ["Pix", "Dinheiro", "Cartão de Crédito", "Boleto", "Transferência"]
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -55,15 +57,28 @@ def _fmt(v: float) -> str:
 
 # ── Pydantic models ────────────────────────────────────────────────────────────
 
+class FornecedorOpcao(BaseModel):
+    id: int = 0
+    nome: str = ""
+    cnpj_cpf: str = ""
+
+
 class NotaRecord(BaseModel):
     id: int = 0
     data: str = ""
     num_nota: str = ""
     fornecedor: str = ""
+    id_fornecedor: int = 0
+    valor_produtos: float = 0.0
+    desconto: float = 0.0
+    multa: float = 0.0
+    juros: float = 0.0
+    frete: float = 0.0
     valor_total: float = 0.0
     forma_pagamento: str = ""
     tipo_pagamento: str = "à vista"
     responsavel: str = ""
+    intermediario: str = ""
     reembolsado: bool = False
     quitado: bool = False
     status: str = "pendente"
@@ -133,25 +148,43 @@ class NotasState(AuthState):
     total_mes: float = 0.0
     total_ano: float = 0.0
 
-    # Filtros
+    # Filtros — aba Notas
     filtro_data_inicio: str = ""
     filtro_data_fim: str = ""
     filtro_fornecedor: str = ""
     filtro_valor_min: str = ""
     filtro_valor_max: str = ""
+    filtro_forma_pagamento: str = ""
+
+    # Filtros — aba Itens
+    filtro_item_data_inicio: str = ""
+    filtro_item_data_fim: str = ""
+    filtro_item_fornecedor: str = ""
+    filtro_item_produto: str = ""
+    filtro_item_valor_min: str = ""
+    filtro_item_valor_max: str = ""
 
     # Dialog principal
     dialog_open: bool = False
     editing_id: int = 0
     editing_parcelas: List[ParcelaRecord] = []
 
+    # Lista mestra de fornecedores (carregada no page load)
+    todos_fornecedores: List[FornecedorOpcao] = []
+
+    # Confirmação de exclusão
+    delete_confirm_id: int = 0
+    delete_confirm_open: bool = False
+
     # Form — cabeçalho da Nota
     f_data: str = ""
     f_num_nota: str = ""
-    f_fornecedor: str = ""
+    f_id_fornecedor: int = 0
+    f_fornecedor_display: str = ""
     f_observacao: str = ""
     f_forma_pagamento: str = ""
     f_responsavel: str = ""
+    f_intermediario: str = ""
     f_reembolsado: bool = False
     f_classificacao_1: str = ""
     f_classificacao_2: str = ""
@@ -161,6 +194,14 @@ class NotasState(AuthState):
     f_data_vencimento: str = ""
     f_num_parcelas: int = 2
     f_data_primeira_parcela: str = ""
+    # Ajustes de valor
+    f_desconto: str = "0"
+    f_multa: str = "0"
+    f_juros: str = "0"
+    f_frete: str = "0"
+    # Dialog inline de novo fornecedor (dentro do form da nota)
+    f_new_forn_open: bool = False
+    nf_error: str = ""
 
     # Form — lista de itens
     f_itens: List[ItemFormData] = []
@@ -183,22 +224,70 @@ class NotasState(AuthState):
     # Importação de nota fiscal via IA
     nota_import_dialog_open: bool = False
     nota_import_step: str = "upload"
+    nota_import_processando: bool = False
     nota_import_error: str = ""
     nota_import_items: List[ItemNotaImport] = []
+    # Dados do fornecedor identificado na nota
+    nota_import_cnpj: str = ""
+    nota_import_razao_social: str = ""
+    nota_import_endereco: str = ""
+    nota_import_telefone: str = ""
+    nota_import_email: str = ""
+    nota_import_id_fornecedor: int = 0
+    nota_import_fornecedor_nome: str = ""
+    # Opções de fornecedor para dropdown (quando CNPJ não encontrado)
+    fornecedor_opcoes: List[FornecedorOpcao] = []
+    nf_selected_nome: str = ""
+    # Formulário de novo fornecedor
+    nf_nome: str = ""
+    nf_razao_social: str = ""
+    nf_cnpj_cpf: str = ""
+    nf_endereco: str = ""
+    nf_telefone: str = ""
+    nf_email: str = ""
     nota_h_data: str = ""
     nota_h_num_nota: str = ""
     nota_h_fornecedor: str = ""
     nota_h_valor: str = "0"
+    nota_h_desconto: str = "0"
+    nota_h_multa: str = "0"
+    nota_h_juros: str = "0"
+    nota_h_frete: str = "0"
     nota_h_forma_pagamento: str = ""
     nota_h_observacao: str = ""
+    nota_h_tipo_pagamento: str = "à vista"
+    nota_h_data_vencimento: str = ""
+    nota_h_num_parcelas: int = 2
+    nota_h_data_primeira_parcela: str = ""
+    nota_h_classificacao_1: str = ""
+    nota_h_classificacao_2: str = ""
+    nota_h_classificacao_3: str = ""
+    nota_h_classificacao_4: str = ""
     nota_edit_idx: int = -1
     nota_edit_produto: str = ""
     nota_edit_quantidade: str = "1"
     nota_edit_unidade: str = "un"
     nota_edit_preco_unitario: str = "0"
     nota_edit_observacao: str = ""
+    nota_edit_cl1: str = ""
+    nota_edit_cl2: str = ""
+    nota_edit_cl3: str = ""
+    nota_edit_cl4: str = ""
+
+    notas_sort_col: str = "data"
+    notas_sort_asc: bool = False
+    itens_sort_col: str = "data"
+    itens_sort_asc: bool = False
 
     # ── Vars calculadas ────────────────────────────────────────────────────────
+
+    @rx.var
+    def fornecedor_display_opcoes(self) -> List[str]:
+        return [f"{f.nome} — {f.cnpj_cpf}" for f in self.todos_fornecedores]
+
+    @rx.var
+    def fornecedor_nomes(self) -> List[str]:
+        return [f"{f.nome} — {f.cnpj_cpf}" for f in self.todos_fornecedores]
 
     @rx.var
     def total_geral_fmt(self) -> str:
@@ -213,8 +302,23 @@ class NotasState(AuthState):
         return _fmt(self.total_ano)
 
     @rx.var
-    def f_valor_total(self) -> float:
+    def f_valor_produtos(self) -> float:
         return round(sum(item.valor_total for item in self.f_itens), 2)
+
+    @rx.var
+    def f_valor_produtos_fmt(self) -> str:
+        return _fmt(self.f_valor_produtos)
+
+    @rx.var
+    def f_valor_total(self) -> float:
+        try:
+            d = float(self.f_desconto.replace(",", ".")) if self.f_desconto else 0.0
+            m = float(self.f_multa.replace(",", ".")) if self.f_multa else 0.0
+            j = float(self.f_juros.replace(",", ".")) if self.f_juros else 0.0
+            fr = float(self.f_frete.replace(",", ".")) if self.f_frete else 0.0
+        except ValueError:
+            d = m = j = fr = 0.0
+        return round(self.f_valor_produtos - d + m + j + fr, 2)
 
     @rx.var
     def f_valor_total_fmt(self) -> str:
@@ -235,8 +339,18 @@ class NotasState(AuthState):
         if not self.is_logged_in:
             return rx.redirect("/login")
         self._load_opcoes()
+        self._load_fornecedores()
         self._load_records()
         self._load_todos_itens()
+
+    def _load_fornecedores(self):
+        with rx.session() as session:
+            rows = session.exec(select(Fornecedor).order_by(Fornecedor.nome)).all()
+            self.todos_fornecedores = [
+                FornecedorOpcao(id=f.id_fornecedor or 0, nome=f.nome, cnpj_cpf=f.cnpj_cpf)
+                for f in rows
+            ]
+            self.fornecedor_opcoes = list(self.todos_fornecedores)
 
     def _load_opcoes(self):
         with rx.session() as session:
@@ -285,6 +399,8 @@ class NotasState(AuthState):
                     )
                 except ValueError:
                     pass
+            if self.filtro_forma_pagamento:
+                query = query.where(Nota.forma_pagamento == self.filtro_forma_pagamento)
             query = query.order_by(Nota.data.desc())
             rows = session.exec(query).all()
 
@@ -310,10 +426,17 @@ class NotasState(AuthState):
                     data=r.data,
                     num_nota=r.num_nota,
                     fornecedor=r.fornecedor,
+                    id_fornecedor=r.id_fornecedor or 0,
+                    valor_produtos=r.valor_produtos,
+                    desconto=r.desconto,
+                    multa=r.multa,
+                    juros=r.juros,
+                    frete=r.frete,
                     valor_total=r.valor_total,
                     forma_pagamento=r.forma_pagamento,
                     tipo_pagamento=r.tipo_pagamento,
                     responsavel=r.responsavel,
+                    intermediario=r.intermediario,
                     reembolsado=r.reembolsado,
                     quitado=r.quitado,
                     status=_compute_status(parcelas_map.get(r.id_nota, []), hoje_str),
@@ -323,12 +446,35 @@ class NotasState(AuthState):
                 )
                 for r in rows
             ]
+            self._apply_notas_sort()
 
     def _load_todos_itens(self):
         with rx.session() as session:
-            rows = session.exec(
-                select(ItemNota).order_by(ItemNota.data.desc(), ItemNota.id)
-            ).all()
+            query = select(ItemNota)
+            if self.filtro_item_data_inicio:
+                query = query.where(ItemNota.data >= self.filtro_item_data_inicio)
+            if self.filtro_item_data_fim:
+                query = query.where(ItemNota.data <= self.filtro_item_data_fim)
+            if self.filtro_item_fornecedor:
+                query = query.where(ItemNota.fornecedor.ilike(f"%{self.filtro_item_fornecedor}%"))
+            if self.filtro_item_produto:
+                query = query.where(ItemNota.produto.ilike(f"%{self.filtro_item_produto}%"))
+            if self.filtro_item_valor_min:
+                try:
+                    query = query.where(
+                        ItemNota.valor_total >= float(self.filtro_item_valor_min.replace(",", "."))
+                    )
+                except ValueError:
+                    pass
+            if self.filtro_item_valor_max:
+                try:
+                    query = query.where(
+                        ItemNota.valor_total <= float(self.filtro_item_valor_max.replace(",", "."))
+                    )
+                except ValueError:
+                    pass
+            query = query.order_by(ItemNota.data.desc(), ItemNota.id)
+            rows = session.exec(query).all()
             self.todos_itens = [
                 ItemNotaDisplayRecord(
                     id=r.id or 0,
@@ -349,6 +495,7 @@ class NotasState(AuthState):
                 )
                 for r in rows
             ]
+            self._apply_itens_sort()
 
     def _recalculate_quitado(self, nota_id: int, session):
         nota = session.get(Nota, nota_id)
@@ -403,6 +550,7 @@ class NotasState(AuthState):
     def set_filtro_fornecedor(self, v: str): self.filtro_fornecedor = v
     def set_filtro_valor_min(self, v: str): self.filtro_valor_min = v
     def set_filtro_valor_max(self, v: str): self.filtro_valor_max = v
+    def set_filtro_forma_pagamento(self, v: str): self.filtro_forma_pagamento = v
 
     def aplicar_filtros(self): self._load_records()
 
@@ -412,7 +560,26 @@ class NotasState(AuthState):
         self.filtro_fornecedor = ""
         self.filtro_valor_min = ""
         self.filtro_valor_max = ""
+        self.filtro_forma_pagamento = ""
         self._load_records()
+
+    def set_filtro_item_data_inicio(self, v: str): self.filtro_item_data_inicio = v
+    def set_filtro_item_data_fim(self, v: str): self.filtro_item_data_fim = v
+    def set_filtro_item_fornecedor(self, v: str): self.filtro_item_fornecedor = v
+    def set_filtro_item_produto(self, v: str): self.filtro_item_produto = v
+    def set_filtro_item_valor_min(self, v: str): self.filtro_item_valor_min = v
+    def set_filtro_item_valor_max(self, v: str): self.filtro_item_valor_max = v
+
+    def aplicar_filtros_itens(self): self._load_todos_itens()
+
+    def limpar_filtros_itens(self):
+        self.filtro_item_data_inicio = ""
+        self.filtro_item_data_fim = ""
+        self.filtro_item_fornecedor = ""
+        self.filtro_item_produto = ""
+        self.filtro_item_valor_min = ""
+        self.filtro_item_valor_max = ""
+        self._load_todos_itens()
 
     # ── Dialog principal ───────────────────────────────────────────────────────
 
@@ -421,10 +588,12 @@ class NotasState(AuthState):
         self.editing_parcelas = []
         self.f_data = datetime.date.today().isoformat()
         self.f_num_nota = ""
-        self.f_fornecedor = ""
+        self.f_id_fornecedor = 0
+        self.f_fornecedor_display = ""
         self.f_observacao = ""
         self.f_forma_pagamento = ""
         self.f_responsavel = ""
+        self.f_intermediario = ""
         self.f_reembolsado = False
         self.f_classificacao_1 = ""
         self.f_classificacao_2 = ""
@@ -434,6 +603,10 @@ class NotasState(AuthState):
         self.f_data_vencimento = ""
         self.f_num_parcelas = 2
         self.f_data_primeira_parcela = ""
+        self.f_desconto = "0"
+        self.f_multa = "0"
+        self.f_juros = "0"
+        self.f_frete = "0"
         self.f_itens = []
         self.f_next_local_idx = 1
         self.f_item_visible = False
@@ -445,10 +618,20 @@ class NotasState(AuthState):
         self.editing_id = rec.id
         self.f_data = rec.data
         self.f_num_nota = rec.num_nota
-        self.f_fornecedor = rec.fornecedor
+        self.f_id_fornecedor = rec.id_fornecedor
+        self.f_fornecedor_display = ""
+        for f in self.todos_fornecedores:
+            if f.id == rec.id_fornecedor:
+                self.f_fornecedor_display = f"{f.nome} — {f.cnpj_cpf}"
+                break
         self.f_observacao = rec.observacao
+        self.f_desconto = str(rec.desconto)
+        self.f_multa = str(rec.multa)
+        self.f_juros = str(rec.juros)
+        self.f_frete = str(rec.frete)
         self.f_forma_pagamento = rec.forma_pagamento
         self.f_responsavel = rec.responsavel
+        self.f_intermediario = rec.intermediario
         self.f_reembolsado = rec.reembolsado
         self.f_classificacao_1 = ""
         self.f_classificacao_2 = ""
@@ -520,7 +703,6 @@ class NotasState(AuthState):
 
     def set_f_data(self, v: str): self.f_data = v
     def set_f_num_nota(self, v: str): self.f_num_nota = v
-    def set_f_fornecedor(self, v: str): self.f_fornecedor = v
     def set_f_observacao(self, v: str): self.f_observacao = v
     def set_f_forma_pagamento(self, v: str): self.f_forma_pagamento = v
     def set_f_responsavel(self, v: str): self.f_responsavel = v
@@ -565,10 +747,10 @@ class NotasState(AuthState):
                 self.f_item_unidade = item.unidade
                 self.f_item_preco_unitario = item.preco_unitario
                 self.f_item_observacao = item.observacao
-                self.f_item_cl1 = item.classificacao_1
-                self.f_item_cl2 = item.classificacao_2
-                self.f_item_cl3 = item.classificacao_3
-                self.f_item_cl4 = item.classificacao_4
+                self.f_item_cl1 = item.classificacao_1 or self.f_classificacao_1
+                self.f_item_cl2 = item.classificacao_2 or self.f_classificacao_2
+                self.f_item_cl3 = item.classificacao_3 or self.f_classificacao_3
+                self.f_item_cl4 = item.classificacao_4 or self.f_classificacao_4
                 self.f_item_visible = True
                 break
 
@@ -643,21 +825,44 @@ class NotasState(AuthState):
     # ── Salvar / Deletar ───────────────────────────────────────────────────────
 
     def save(self):
+        if not self.f_id_fornecedor:
+            return
+
         valor_total = self.f_valor_total
+        valor_produtos = self.f_valor_produtos
         data_nota = self.f_data or datetime.date.today().isoformat()
+        try:
+            desconto = float(self.f_desconto.replace(",", ".")) if self.f_desconto else 0.0
+            multa = float(self.f_multa.replace(",", ".")) if self.f_multa else 0.0
+            juros = float(self.f_juros.replace(",", ".")) if self.f_juros else 0.0
+            frete = float(self.f_frete.replace(",", ".")) if self.f_frete else 0.0
+        except ValueError:
+            desconto = multa = juros = frete = 0.0
 
         with rx.session() as session:
+            forn = session.get(Fornecedor, self.f_id_fornecedor)
+            fornecedor_nome = forn.nome if forn else ""
+            fornecedor_cnpj = forn.cnpj_cpf if forn else ""
+
             if self.editing_id:
                 nota = session.get(Nota, self.editing_id)
                 if nota:
                     nota.data = data_nota
                     nota.num_nota = self.f_num_nota
-                    nota.fornecedor = self.f_fornecedor
+                    nota.fornecedor = fornecedor_nome
+                    nota.cnpj_cpf = fornecedor_cnpj
+                    nota.id_fornecedor = self.f_id_fornecedor
+                    nota.valor_produtos = valor_produtos
+                    nota.desconto = desconto
+                    nota.multa = multa
+                    nota.juros = juros
+                    nota.frete = frete
                     nota.valor_total = valor_total
                     nota.observacao = self.f_observacao
                     nota.forma_pagamento = self.f_forma_pagamento
                     nota.tipo_pagamento = self.f_tipo_pagamento
                     nota.responsavel = self.f_responsavel
+                    nota.intermediario = self.f_intermediario
                     nota.reembolsado = self.f_reembolsado
                     session.add(nota)
                     session.commit()
@@ -670,7 +875,7 @@ class NotasState(AuthState):
                     session.commit()
 
                     for fi in self.f_itens:
-                        session.add(self._make_item_nota(fi, self.editing_id, data_nota))
+                        session.add(self._make_item_nota(fi, self.editing_id, data_nota, fornecedor_nome))
                     session.commit()
                     self._recalculate_quitado(self.editing_id, session)
                     session.commit()
@@ -678,12 +883,20 @@ class NotasState(AuthState):
                 nota = Nota(
                     data=data_nota,
                     num_nota=self.f_num_nota,
-                    fornecedor=self.f_fornecedor,
+                    fornecedor=fornecedor_nome,
+                    cnpj_cpf=fornecedor_cnpj,
+                    id_fornecedor=self.f_id_fornecedor,
+                    valor_produtos=valor_produtos,
+                    desconto=desconto,
+                    multa=multa,
+                    juros=juros,
+                    frete=frete,
                     valor_total=valor_total,
                     observacao=self.f_observacao,
                     forma_pagamento=self.f_forma_pagamento,
                     tipo_pagamento=self.f_tipo_pagamento,
                     responsavel=self.f_responsavel,
+                    intermediario=self.f_intermediario,
                     reembolsado=self.f_reembolsado,
                     ids_parcela=[],
                 )
@@ -693,7 +906,7 @@ class NotasState(AuthState):
                 nota_id = nota.id_nota or 0
 
                 for fi in self.f_itens:
-                    session.add(self._make_item_nota(fi, nota_id, data_nota))
+                    session.add(self._make_item_nota(fi, nota_id, data_nota, fornecedor_nome))
 
                 parcelas = self._build_parcelas(nota_id, valor_total)
                 for p in parcelas:
@@ -712,7 +925,7 @@ class NotasState(AuthState):
         self._load_records()
         self._load_todos_itens()
 
-    def _make_item_nota(self, fi: ItemFormData, nota_id: int, data_nota: str) -> ItemNota:
+    def _make_item_nota(self, fi: ItemFormData, nota_id: int, data_nota: str, fornecedor_nome: str = "") -> ItemNota:
         try:
             qtd = float(fi.quantidade.replace(",", "."))
             preco = float(fi.preco_unitario.replace(",", "."))
@@ -723,7 +936,7 @@ class NotasState(AuthState):
             data=data_nota,
             num_nota=self.f_num_nota,
             produto=fi.produto,
-            fornecedor=self.f_fornecedor,
+            fornecedor=fornecedor_nome,
             quantidade=qtd,
             unidade=fi.unidade,
             preco_unitario=preco,
@@ -761,26 +974,58 @@ class NotasState(AuthState):
 
     # ── Importação de nota fiscal via IA ───────────────────────────────────────
 
-    def open_nota_import(self):
+    def _reset_nota_import(self):
         self.nota_import_step = "upload"
+        self.nota_import_processando = False
         self.nota_import_error = ""
         self.nota_import_items = []
         self.nota_h_data = ""
         self.nota_h_num_nota = ""
         self.nota_h_fornecedor = ""
         self.nota_h_valor = "0"
+        self.nota_h_desconto = "0"
+        self.nota_h_multa = "0"
+        self.nota_h_juros = "0"
+        self.nota_h_frete = "0"
         self.nota_h_forma_pagamento = ""
         self.nota_h_observacao = ""
+        self.nota_h_tipo_pagamento = "à vista"
+        self.nota_h_data_vencimento = ""
+        self.nota_h_num_parcelas = 2
+        self.nota_h_data_primeira_parcela = ""
+        self.nota_h_classificacao_1 = ""
+        self.nota_h_classificacao_2 = ""
+        self.nota_h_classificacao_3 = ""
+        self.nota_h_classificacao_4 = ""
         self.nota_edit_idx = -1
+        self.nota_edit_cl1 = ""
+        self.nota_edit_cl2 = ""
+        self.nota_edit_cl3 = ""
+        self.nota_edit_cl4 = ""
+        self.nota_import_cnpj = ""
+        self.nota_import_razao_social = ""
+        self.nota_import_endereco = ""
+        self.nota_import_telefone = ""
+        self.nota_import_email = ""
+        self.nota_import_id_fornecedor = 0
+        self.nota_import_fornecedor_nome = ""
+        self.fornecedor_opcoes = []
+        self.nf_selected_nome = ""
+        self.nf_nome = ""
+        self.nf_razao_social = ""
+        self.nf_cnpj_cpf = ""
+        self.nf_endereco = ""
+        self.nf_telefone = ""
+        self.nf_email = ""
+
+    def open_nota_import(self):
+        self._reset_nota_import()
         self.nota_import_dialog_open = True
 
     def set_nota_import_dialog_open(self, v: bool):
         self.nota_import_dialog_open = v
         if not v:
-            self.nota_import_step = "upload"
-            self.nota_import_items = []
-            self.nota_import_error = ""
-            self.nota_edit_idx = -1
+            self._reset_nota_import()
 
     def set_nota_import_step(self, v: str):
         self.nota_import_step = v
@@ -788,6 +1033,7 @@ class NotasState(AuthState):
     async def handle_nota_upload(self, files: list[rx.UploadFile]):
         if not files:
             return
+        self.nota_import_processando = True
         self.nota_import_step = "loading"
         yield
         try:
@@ -796,14 +1042,112 @@ class NotasState(AuthState):
             self.nota_h_data = result.data
             self.nota_h_num_nota = result.num_nota
             self.nota_h_fornecedor = result.fornecedor
-            self.nota_h_valor = str(result.valor_total)
+            self.nota_h_valor = str(result.valor_produtos)
+            self.nota_h_desconto = str(result.desconto)
+            self.nota_h_multa = str(result.multa)
+            self.nota_h_juros = str(result.juros)
+            self.nota_h_frete = str(result.frete)
             self.nota_h_forma_pagamento = result.forma_pagamento
             self.nota_h_observacao = result.observacao
             self.nota_import_items = result.itens
-            self.nota_import_step = "preview"
+            self.nota_import_cnpj = result.cnpj_cpf
+            self.nota_import_razao_social = result.razao_social
+            self.nota_import_endereco = result.endereco
+            self.nota_import_telefone = result.telefone
+            self.nota_import_email = result.email
+            self._check_fornecedor_pos_parse()
         except Exception as e:
             self.nota_import_error = str(e)
             self.nota_import_step = "upload"
+        finally:
+            self.nota_import_processando = False
+
+    def _check_fornecedor_pos_parse(self):
+        if self.nota_import_cnpj:
+            with rx.session() as session:
+                found = session.exec(
+                    select(Fornecedor).where(Fornecedor.cnpj_cpf == self.nota_import_cnpj)
+                ).first()
+            if found:
+                self.nota_import_id_fornecedor = found.id_fornecedor or 0
+                self.nota_import_fornecedor_nome = found.nome
+                self.ir_para_formulario_nota()
+            else:
+                self.nf_nome = self.nota_h_fornecedor
+                self.nf_razao_social = self.nota_import_razao_social
+                self.nf_cnpj_cpf = self.nota_import_cnpj
+                self.nf_endereco = self.nota_import_endereco
+                self.nf_telefone = self.nota_import_telefone
+                self.nf_email = self.nota_import_email
+                self.nota_import_step = "fornecedor_novo"
+        else:
+            self._load_fornecedores()
+            self.nf_selected_nome = ""
+            self.nf_error = ""
+            self.nota_import_id_fornecedor = 0
+            self.nota_import_step = "fornecedor_selecionar"
+
+    def salvar_novo_fornecedor(self):
+        if not self.nf_nome.strip() or not self.nf_cnpj_cpf.strip():
+            self.nf_error = "Nome e CNPJ/CPF são obrigatórios."
+            return
+        self.nf_error = ""
+        with rx.session() as session:
+            f = Fornecedor(
+                nome=self.nf_nome.strip(),
+                razao_social=self.nf_razao_social.strip(),
+                cnpj_cpf=self.nf_cnpj_cpf.strip(),
+                endereco=self.nf_endereco.strip(),
+                telefone=self.nf_telefone.strip(),
+                email=self.nf_email.strip(),
+            )
+            session.add(f)
+            session.commit()
+            session.refresh(f)
+            self.nota_import_id_fornecedor = f.id_fornecedor or 0
+            self.nota_import_fornecedor_nome = f.nome
+        self.ir_para_formulario_nota()
+
+    def confirmar_fornecedor_selecionar(self):
+        if not self.nota_import_id_fornecedor:
+            self.nf_error = "Selecione um fornecedor para continuar."
+            return
+        self.nf_error = ""
+        self.ir_para_formulario_nota()
+
+    def ir_cadastrar_fornecedor_novo(self):
+        self.nf_nome = ""
+        self.nf_razao_social = ""
+        self.nf_cnpj_cpf = ""
+        self.nf_endereco = ""
+        self.nf_telefone = ""
+        self.nf_email = ""
+        self.nf_error = ""
+        self.nota_import_step = "fornecedor_novo"
+
+    def ir_selecionar_fornecedor(self):
+        self.nf_selected_nome = ""
+        self.nf_error = ""
+        self.nota_import_id_fornecedor = 0
+        self.nota_import_step = "fornecedor_selecionar"
+
+    def set_nf_selected_nome(self, v: str):
+        self.nf_selected_nome = v
+        self.nf_error = ""
+        for f in self.todos_fornecedores:
+            if f"{f.nome} — {f.cnpj_cpf}" == v:
+                self.nota_import_id_fornecedor = f.id
+                self.nota_import_fornecedor_nome = f.nome
+                return
+        self.nota_import_id_fornecedor = 0
+        self.nota_import_fornecedor_nome = ""
+
+    def set_nf_nome(self, v: str): self.nf_nome = v
+    def set_nf_razao_social(self, v: str): self.nf_razao_social = v
+    def set_nf_cnpj_cpf(self, v: str): self.nf_cnpj_cpf = v
+    def set_nf_endereco(self, v: str): self.nf_endereco = v
+    def set_nf_telefone(self, v: str): self.nf_telefone = v
+    def set_nf_email(self, v: str): self.nf_email = v
 
     def toggle_nota_item(self, idx: int):
         for item in self.nota_import_items:
@@ -820,6 +1164,10 @@ class NotasState(AuthState):
                 self.nota_edit_unidade = item.unidade
                 self.nota_edit_preco_unitario = str(item.preco_unitario)
                 self.nota_edit_observacao = item.observacao
+                self.nota_edit_cl1 = item.classificacao_1 or self.nota_h_classificacao_1
+                self.nota_edit_cl2 = item.classificacao_2 or self.nota_h_classificacao_2
+                self.nota_edit_cl3 = item.classificacao_3 or self.nota_h_classificacao_3
+                self.nota_edit_cl4 = item.classificacao_4 or self.nota_h_classificacao_4
                 break
 
     def cancel_edit_nota_item(self):
@@ -840,33 +1188,59 @@ class NotasState(AuthState):
                 item.preco_unitario = preco
                 item.valor_total = total
                 item.observacao = self.nota_edit_observacao
+                item.classificacao_1 = self.nota_edit_cl1
+                item.classificacao_2 = self.nota_edit_cl2
+                item.classificacao_3 = self.nota_edit_cl3
+                item.classificacao_4 = self.nota_edit_cl4
                 break
         self.nota_import_items = list(self.nota_import_items)
         self.nota_edit_idx = -1
 
     def confirmar_nota_import(self):
+        if not self.nota_import_id_fornecedor:
+            return
+
         data_nota = self.nota_h_data or datetime.date.today().isoformat()
         selected = [
             item for item in self.nota_import_items
             if item.selecionado and item.produto.strip()
         ]
         if selected:
-            valor_total = round(sum(item.valor_total for item in selected), 2)
+            valor_produtos = round(sum(item.valor_total for item in selected), 2)
         else:
             try:
-                valor_total = float(self.nota_h_valor.replace(",", "."))
+                valor_produtos = float(self.nota_h_valor.replace(",", "."))
             except ValueError:
-                valor_total = 0.0
+                valor_produtos = 0.0
+        try:
+            desconto = float(self.nota_h_desconto.replace(",", ".")) if self.nota_h_desconto else 0.0
+            multa = float(self.nota_h_multa.replace(",", ".")) if self.nota_h_multa else 0.0
+            juros = float(self.nota_h_juros.replace(",", ".")) if self.nota_h_juros else 0.0
+            frete = float(self.nota_h_frete.replace(",", ".")) if self.nota_h_frete else 0.0
+        except ValueError:
+            desconto = multa = juros = frete = 0.0
+        valor_total = round(valor_produtos - desconto + multa + juros + frete, 2)
 
         with rx.session() as session:
+            forn = session.get(Fornecedor, self.nota_import_id_fornecedor)
+            fornecedor_nome = forn.nome if forn else ""
+            fornecedor_cnpj = forn.cnpj_cpf if forn else ""
+
             nota = Nota(
                 data=data_nota,
                 num_nota=self.nota_h_num_nota,
-                fornecedor=self.nota_h_fornecedor,
+                fornecedor=fornecedor_nome,
+                cnpj_cpf=fornecedor_cnpj,
+                id_fornecedor=self.nota_import_id_fornecedor,
+                valor_produtos=valor_produtos,
+                desconto=desconto,
+                multa=multa,
+                juros=juros,
+                frete=frete,
                 valor_total=valor_total,
                 observacao=self.nota_h_observacao,
                 forma_pagamento=self.nota_h_forma_pagamento,
-                tipo_pagamento="à vista",
+                tipo_pagamento=self.nota_h_tipo_pagamento,
                 responsavel="",
                 reembolsado=False,
                 ids_parcela=[],
@@ -876,17 +1250,35 @@ class NotasState(AuthState):
             session.refresh(nota)
             nota_id = nota.id_nota or 0
 
-            parcela = Parcela(
-                id_nota=nota_id,
-                num_parcela=1,
-                total_parcelas=1,
-                data_vencimento=data_nota,
-                valor=valor_total,
-            )
-            session.add(parcela)
+            # Parcelas de acordo com o tipo de pagamento
+            if self.nota_h_tipo_pagamento == "à prazo":
+                venc = self.nota_h_data_vencimento or data_nota
+                parcelas_list = [Parcela(id_nota=nota_id, num_parcela=1, total_parcelas=1,
+                                         data_vencimento=venc, valor=valor_total)]
+            elif self.nota_h_tipo_pagamento == "parcelado":
+                n = max(2, self.nota_h_num_parcelas)
+                val_p = round(valor_total / n, 2)
+                try:
+                    base = datetime.date.fromisoformat(
+                        self.nota_h_data_primeira_parcela or data_nota
+                    )
+                except ValueError:
+                    base = datetime.date.today()
+                parcelas_list = [
+                    Parcela(id_nota=nota_id, num_parcela=i + 1, total_parcelas=n,
+                            data_vencimento=_add_months(base, i).isoformat(), valor=val_p)
+                    for i in range(n)
+                ]
+            else:  # à vista
+                parcelas_list = [Parcela(id_nota=nota_id, num_parcela=1, total_parcelas=1,
+                                          data_vencimento=data_nota, valor=valor_total)]
+
+            for p in parcelas_list:
+                session.add(p)
             session.commit()
-            session.refresh(parcela)
-            nota.ids_parcela = [parcela.id_parcela]
+            for p in parcelas_list:
+                session.refresh(p)
+            nota.ids_parcela = [p.id_parcela for p in parcelas_list if p.id_parcela]
             session.add(nota)
 
             for item in selected:
@@ -895,16 +1287,16 @@ class NotasState(AuthState):
                     data=data_nota,
                     num_nota=self.nota_h_num_nota,
                     produto=item.produto,
-                    fornecedor=self.nota_h_fornecedor,
+                    fornecedor=fornecedor_nome,
                     quantidade=item.quantidade,
                     unidade=item.unidade,
                     preco_unitario=item.preco_unitario,
                     valor_total=item.valor_total,
                     observacao=item.observacao,
-                    classificacao_1="",
-                    classificacao_2="",
-                    classificacao_3="",
-                    classificacao_4="",
+                    classificacao_1=item.classificacao_1 or self.nota_h_classificacao_1,
+                    classificacao_2=item.classificacao_2 or self.nota_h_classificacao_2,
+                    classificacao_3=item.classificacao_3 or self.nota_h_classificacao_3,
+                    classificacao_4=item.classificacao_4 or self.nota_h_classificacao_4,
                 ))
             session.commit()
 
@@ -913,10 +1305,164 @@ class NotasState(AuthState):
         self._load_records()
         self._load_todos_itens()
 
+    def set_f_fornecedor_display(self, v: str):
+        self.f_fornecedor_display = v
+        for f in self.todos_fornecedores:
+            if f"{f.nome} — {f.cnpj_cpf}" == v:
+                self.f_id_fornecedor = f.id
+                return
+        self.f_id_fornecedor = 0
+
+    def set_f_new_forn_open(self, v: bool):
+        self.f_new_forn_open = v
+
+    def open_new_forn_inline(self):
+        self.nf_nome = ""
+        self.nf_razao_social = ""
+        self.nf_cnpj_cpf = ""
+        self.nf_endereco = ""
+        self.nf_telefone = ""
+        self.nf_email = ""
+        self.nf_error = ""
+        self.f_new_forn_open = True
+
+    def save_new_forn_inline(self):
+        if not self.nf_nome.strip() or not self.nf_cnpj_cpf.strip():
+            self.nf_error = "Nome e CNPJ/CPF são obrigatórios."
+            return
+        with rx.session() as session:
+            f = Fornecedor(
+                nome=self.nf_nome.strip(),
+                razao_social=self.nf_razao_social.strip(),
+                cnpj_cpf=self.nf_cnpj_cpf.strip(),
+                endereco=self.nf_endereco.strip(),
+                telefone=self.nf_telefone.strip(),
+                email=self.nf_email.strip(),
+            )
+            session.add(f)
+            session.commit()
+            session.refresh(f)
+            new_id = f.id_fornecedor or 0
+        self._load_fornecedores()
+        for fo in self.todos_fornecedores:
+            if fo.id == new_id:
+                self.f_id_fornecedor = fo.id
+                self.f_fornecedor_display = f"{fo.nome} — {fo.cnpj_cpf}"
+                break
+        self.f_new_forn_open = False
+        self.nf_error = ""
+
+    def set_f_intermediario(self, v: str): self.f_intermediario = v
+    def set_f_desconto(self, v: str): self.f_desconto = v
+    def set_f_multa(self, v: str): self.f_multa = v
+    def set_f_juros(self, v: str): self.f_juros = v
+    def set_f_frete(self, v: str): self.f_frete = v
+
+    # ── Confirmação de exclusão ────────────────────────────────────────────────
+
+    def request_delete(self, nota_id: int):
+        self.delete_confirm_id = nota_id
+        self.delete_confirm_open = True
+
+    def confirm_delete(self):
+        if self.delete_confirm_id:
+            self.delete(self.delete_confirm_id)
+        self.delete_confirm_id = 0
+        self.delete_confirm_open = False
+
+    def cancel_delete(self):
+        self.delete_confirm_id = 0
+        self.delete_confirm_open = False
+
+    def set_delete_confirm_open(self, v: bool):
+        self.delete_confirm_open = v
+        if not v:
+            self.delete_confirm_id = 0
+
+    # ── Transição importação → formulário ─────────────────────────────────────
+
+    def ir_para_formulario_nota(self):
+        """Transfere dados capturados na importação para o formulário padrão."""
+        self._load_fornecedores()
+
+        self.editing_id = 0
+        self.editing_parcelas = []
+        self.f_item_visible = False
+        self.f_item_local_idx = -1
+
+        self.f_data = self.nota_h_data or datetime.date.today().isoformat()
+        self.f_num_nota = self.nota_h_num_nota
+        self.f_id_fornecedor = self.nota_import_id_fornecedor
+        self.f_fornecedor_display = ""
+        for f in self.todos_fornecedores:
+            if f.id == self.nota_import_id_fornecedor:
+                self.f_fornecedor_display = f"{f.nome} — {f.cnpj_cpf}"
+                break
+
+        self.f_desconto = self.nota_h_desconto or "0"
+        self.f_multa = self.nota_h_multa or "0"
+        self.f_juros = self.nota_h_juros or "0"
+        self.f_frete = self.nota_h_frete or "0"
+        self.f_forma_pagamento = self.nota_h_forma_pagamento
+        self.f_observacao = self.nota_h_observacao
+        self.f_tipo_pagamento = self.nota_h_tipo_pagamento or "à vista"
+        self.f_data_vencimento = self.nota_h_data_vencimento
+        self.f_num_parcelas = self.nota_h_num_parcelas
+        self.f_data_primeira_parcela = self.nota_h_data_primeira_parcela
+        self.f_classificacao_1 = self.nota_h_classificacao_1
+        self.f_classificacao_2 = self.nota_h_classificacao_2
+        self.f_classificacao_3 = self.nota_h_classificacao_3
+        self.f_classificacao_4 = self.nota_h_classificacao_4
+        self.f_responsavel = ""
+        self.f_intermediario = ""
+        self.f_reembolsado = False
+
+        f_items = []
+        for i, item in enumerate(self.nota_import_items):
+            if not item.produto.strip():
+                continue
+            f_items.append(ItemFormData(
+                local_idx=i + 1,
+                db_id=0,
+                produto=item.produto,
+                quantidade=str(item.quantidade),
+                unidade=item.unidade,
+                preco_unitario=str(item.preco_unitario),
+                valor_total=item.valor_total,
+                observacao=item.observacao,
+                classificacao_1=item.classificacao_1 or self.nota_h_classificacao_1,
+                classificacao_2=item.classificacao_2 or self.nota_h_classificacao_2,
+                classificacao_3=item.classificacao_3 or self.nota_h_classificacao_3,
+                classificacao_4=item.classificacao_4 or self.nota_h_classificacao_4,
+            ))
+
+        if not f_items:
+            try:
+                total = float((self.nota_h_valor or "0").replace(",", "."))
+            except ValueError:
+                total = 0.0
+            if total > 0:
+                f_items.append(ItemFormData(
+                    local_idx=1, db_id=0,
+                    produto="Item importado", quantidade="1", unidade="un",
+                    preco_unitario=str(total), valor_total=total,
+                ))
+
+        self.f_itens = f_items
+        self.f_next_local_idx = len(f_items) + 1
+
+        self.nota_import_dialog_open = False
+        self._reset_nota_import()
+        self.dialog_open = True
+
     def set_nota_h_data(self, v: str): self.nota_h_data = v
     def set_nota_h_num_nota(self, v: str): self.nota_h_num_nota = v
     def set_nota_h_fornecedor(self, v: str): self.nota_h_fornecedor = v
     def set_nota_h_valor(self, v: str): self.nota_h_valor = v
+    def set_nota_h_desconto(self, v: str): self.nota_h_desconto = v
+    def set_nota_h_multa(self, v: str): self.nota_h_multa = v
+    def set_nota_h_juros(self, v: str): self.nota_h_juros = v
+    def set_nota_h_frete(self, v: str): self.nota_h_frete = v
     def set_nota_h_forma_pagamento(self, v: str): self.nota_h_forma_pagamento = v
     def set_nota_h_observacao(self, v: str): self.nota_h_observacao = v
     def set_nota_edit_produto(self, v: str): self.nota_edit_produto = v
@@ -924,9 +1470,96 @@ class NotasState(AuthState):
     def set_nota_edit_unidade(self, v: str): self.nota_edit_unidade = v
     def set_nota_edit_preco_unitario(self, v: str): self.nota_edit_preco_unitario = v
     def set_nota_edit_observacao(self, v: str): self.nota_edit_observacao = v
+    def set_nota_edit_cl1(self, v: str): self.nota_edit_cl1 = v
+    def set_nota_edit_cl2(self, v: str): self.nota_edit_cl2 = v
+    def set_nota_edit_cl3(self, v: str): self.nota_edit_cl3 = v
+    def set_nota_edit_cl4(self, v: str): self.nota_edit_cl4 = v
+    def set_nota_h_tipo_pagamento(self, v: str): self.nota_h_tipo_pagamento = v
+    def set_nota_h_data_vencimento(self, v: str): self.nota_h_data_vencimento = v
+    def set_nota_h_data_primeira_parcela(self, v: str): self.nota_h_data_primeira_parcela = v
+    def set_nota_h_classificacao_1(self, v: str): self.nota_h_classificacao_1 = v
+    def set_nota_h_classificacao_2(self, v: str): self.nota_h_classificacao_2 = v
+    def set_nota_h_classificacao_3(self, v: str): self.nota_h_classificacao_3 = v
+    def set_nota_h_classificacao_4(self, v: str): self.nota_h_classificacao_4 = v
+
+    def set_nota_h_num_parcelas(self, v: str):
+        try:
+            self.nota_h_num_parcelas = max(2, int(v))
+        except ValueError:
+            pass
+
+    def set_notas_sort(self, col: str):
+        if self.notas_sort_col == col:
+            self.notas_sort_asc = not self.notas_sort_asc
+        else:
+            self.notas_sort_col = col
+            self.notas_sort_asc = True
+        self._apply_notas_sort()
+
+    def _apply_notas_sort(self):
+        col = self.notas_sort_col
+        rev = not self.notas_sort_asc
+        self.notas = sorted(self.notas, key=lambda r: getattr(r, col), reverse=rev)
+
+    def set_itens_sort(self, col: str):
+        if self.itens_sort_col == col:
+            self.itens_sort_asc = not self.itens_sort_asc
+        else:
+            self.itens_sort_col = col
+            self.itens_sort_asc = True
+        self._apply_itens_sort()
+
+    def _apply_itens_sort(self):
+        col = self.itens_sort_col
+        rev = not self.itens_sort_asc
+        self.todos_itens = sorted(self.todos_itens, key=lambda r: getattr(r, col), reverse=rev)
 
 
 # ── UI helpers ─────────────────────────────────────────────────────────────────
+
+def _sort_th_notas(label: str, col: str) -> rx.Component:
+    return rx.table.column_header_cell(
+        rx.hstack(
+            rx.text(label, color="#334155"),
+            rx.cond(
+                NotasState.notas_sort_col == col,
+                rx.cond(
+                    NotasState.notas_sort_asc,
+                    rx.icon("chevron-up", size=11, color="#3b82f6"),
+                    rx.icon("chevron-down", size=11, color="#3b82f6"),
+                ),
+                rx.icon("chevrons-up-down", size=11, color="#cbd5e1"),
+            ),
+            spacing="1", align="center",
+        ),
+        cursor="pointer",
+        on_click=NotasState.set_notas_sort(col),
+        _hover={"background": "#f1f5f9"},
+        user_select="none",
+    )
+
+
+def _sort_th_itens(label: str, col: str) -> rx.Component:
+    return rx.table.column_header_cell(
+        rx.hstack(
+            rx.text(label, color="#334155"),
+            rx.cond(
+                NotasState.itens_sort_col == col,
+                rx.cond(
+                    NotasState.itens_sort_asc,
+                    rx.icon("chevron-up", size=11, color="#3b82f6"),
+                    rx.icon("chevron-down", size=11, color="#3b82f6"),
+                ),
+                rx.icon("chevrons-up-down", size=11, color="#cbd5e1"),
+            ),
+            spacing="1", align="center",
+        ),
+        cursor="pointer",
+        on_click=NotasState.set_itens_sort(col),
+        _hover={"background": "#f1f5f9"},
+        user_select="none",
+    )
+
 
 def _bool_badge(value: bool, true_label: str, false_label: str) -> rx.Component:
     return rx.cond(
@@ -1201,24 +1834,106 @@ def _nota_form() -> rx.Component:
             ),
             columns="2", spacing="3", width="100%",
         ),
-        rx.grid(
-            _form_field(
-                "Fornecedor",
-                rx.input(
-                    placeholder="Nome do fornecedor", value=NotasState.f_fornecedor,
-                    on_change=NotasState.set_f_fornecedor, width="100%",
+        rx.box(
+            rx.text("Fornecedor *", size="1", font_weight="500", color="#1e293b",
+                    margin_bottom="4px"),
+            rx.hstack(
+                rx.cond(
+                    NotasState.fornecedor_display_opcoes.length() > 0,
+                    rx.select(
+                        NotasState.fornecedor_display_opcoes,
+                        value=NotasState.f_fornecedor_display,
+                        on_change=NotasState.set_f_fornecedor_display,
+                        placeholder="Selecionar fornecedor...",
+                        width="100%",
+                    ),
+                    rx.input(
+                        placeholder="Nenhum fornecedor cadastrado",
+                        read_only=True, width="100%", color="#94a3b8",
+                    ),
                 ),
-            ),
-            _form_field(
-                "Forma de Pagamento",
-                rx.input(
-                    placeholder="Ex: Boleto, Pix, Cartão", value=NotasState.f_forma_pagamento,
-                    on_change=NotasState.set_f_forma_pagamento, width="100%",
+                rx.button(
+                    rx.icon("user-plus", size=14), "Novo",
+                    on_click=NotasState.open_new_forn_inline,
+                    variant="soft", color_scheme="blue", size="2",
+                    flex_shrink="0",
                 ),
+                spacing="2", width="100%",
             ),
-            columns="2", spacing="3", width="100%",
+            rx.dialog.root(
+                rx.dialog.content(
+                    rx.dialog.title("Novo Fornecedor"),
+                    rx.cond(
+                        NotasState.nf_error != "",
+                        rx.callout(NotasState.nf_error, icon="triangle-alert",
+                                   color_scheme="red", variant="soft", width="100%",
+                                   margin_bottom="0.75em"),
+                        rx.box(),
+                    ),
+                    rx.grid(
+                        rx.box(
+                            rx.text("Nome *", size="1", color="#475569", margin_bottom="3px"),
+                            rx.input(value=NotasState.nf_nome, on_change=NotasState.set_nf_nome,
+                                     placeholder="Nome ou nome fantasia", width="100%"),
+                            width="100%",
+                        ),
+                        rx.box(
+                            rx.text("Razão Social", size="1", color="#475569", margin_bottom="3px"),
+                            rx.input(value=NotasState.nf_razao_social,
+                                     on_change=NotasState.set_nf_razao_social,
+                                     placeholder="Razão social completa", width="100%"),
+                            width="100%",
+                        ),
+                        columns="2", spacing="3", width="100%",
+                    ),
+                    rx.grid(
+                        rx.box(
+                            rx.text("CNPJ / CPF *", size="1", color="#475569", margin_bottom="3px"),
+                            rx.input(value=NotasState.nf_cnpj_cpf,
+                                     on_change=NotasState.set_nf_cnpj_cpf,
+                                     placeholder="00.000.000/0000-00", width="100%"),
+                            width="100%",
+                        ),
+                        rx.box(
+                            rx.text("Telefone", size="1", color="#475569", margin_bottom="3px"),
+                            rx.input(value=NotasState.nf_telefone,
+                                     on_change=NotasState.set_nf_telefone,
+                                     placeholder="(00) 00000-0000", width="100%"),
+                            width="100%",
+                        ),
+                        columns="2", spacing="3", width="100%", margin_top="0.5em",
+                    ),
+                    rx.box(
+                        rx.text("E-mail", size="1", color="#475569", margin_bottom="3px"),
+                        rx.input(value=NotasState.nf_email, on_change=NotasState.set_nf_email,
+                                 placeholder="contato@empresa.com.br", width="100%"),
+                        width="100%", margin_top="0.5em",
+                    ),
+                    rx.hstack(
+                        rx.spacer(),
+                        rx.button("Cancelar", variant="soft", color_scheme="gray",
+                                  on_click=NotasState.set_f_new_forn_open(False)),
+                        rx.button("Salvar Fornecedor", color_scheme="blue",
+                                  on_click=NotasState.save_new_forn_inline),
+                        spacing="2", margin_top="1em",
+                    ),
+                    max_width="520px",
+                ),
+                open=NotasState.f_new_forn_open,
+                on_open_change=NotasState.set_f_new_forn_open,
+            ),
+            width="100%",
         ),
         rx.grid(
+            _form_field(
+                "Forma de Pagamento",
+                rx.select(
+                    FORMAS_PAGAMENTO,
+                    value=NotasState.f_forma_pagamento,
+                    on_change=NotasState.set_f_forma_pagamento,
+                    placeholder="Selecionar...", width="100%",
+                ),
+            ),
             _form_field(
                 "Responsável",
                 rx.input(
@@ -1233,7 +1948,7 @@ def _nota_form() -> rx.Component:
                     on_change=NotasState.set_f_observacao, width="100%",
                 ),
             ),
-            columns="2", spacing="3", width="100%",
+            columns="3", spacing="3", width="100%",
         ),
         rx.hstack(
             rx.checkbox(
@@ -1241,6 +1956,19 @@ def _nota_form() -> rx.Component:
                 checked=NotasState.f_reembolsado,
                 on_change=NotasState.set_f_reembolsado,
             ),
+        ),
+        rx.cond(
+            NotasState.f_reembolsado,
+            _form_field(
+                "Intermediário",
+                rx.input(
+                    placeholder="Nome de quem receberá o reembolso",
+                    value=NotasState.f_intermediario,
+                    on_change=NotasState.set_f_intermediario,
+                    width="100%",
+                ),
+            ),
+            rx.box(),
         ),
         # Classificações padrão
         rx.separator(width="100%"),
@@ -1367,15 +2095,52 @@ def _nota_form() -> rx.Component:
             _item_subform(),
             rx.box(),
         ),
-        # Total
-        rx.hstack(
-            rx.spacer(),
-            rx.text("Total da Nota:", size="2", color="#475569"),
-            rx.text(
-                NotasState.f_valor_total_fmt,
-                size="4", font_weight="700", color="#1e293b",
+        # Ajustes de valor
+        rx.box(
+            rx.text("Ajustes de Valor", size="2", font_weight="600",
+                    color="#1e293b", margin_bottom="0.5em"),
+            rx.grid(
+                rx.box(
+                    rx.text("Valor dos Produtos", size="1", color="#475569", margin_bottom="3px"),
+                    rx.text(NotasState.f_valor_produtos_fmt, size="2",
+                            font_weight="600", color="#334155"),
+                    width="100%",
+                ),
+                rx.box(
+                    rx.text("(-) Desconto", size="1", color="#475569", margin_bottom="3px"),
+                    rx.input(placeholder="0", value=NotasState.f_desconto,
+                             on_change=NotasState.set_f_desconto, width="100%", size="2"),
+                    width="100%",
+                ),
+                rx.box(
+                    rx.text("(+) Multa", size="1", color="#475569", margin_bottom="3px"),
+                    rx.input(placeholder="0", value=NotasState.f_multa,
+                             on_change=NotasState.set_f_multa, width="100%", size="2"),
+                    width="100%",
+                ),
+                rx.box(
+                    rx.text("(+) Juros", size="1", color="#475569", margin_bottom="3px"),
+                    rx.input(placeholder="0", value=NotasState.f_juros,
+                             on_change=NotasState.set_f_juros, width="100%", size="2"),
+                    width="100%",
+                ),
+                rx.box(
+                    rx.text("(+) Frete", size="1", color="#475569", margin_bottom="3px"),
+                    rx.input(placeholder="0", value=NotasState.f_frete,
+                             on_change=NotasState.set_f_frete, width="100%", size="2"),
+                    width="100%",
+                ),
+                rx.box(
+                    rx.text("Valor Total", size="1", color="#475569", margin_bottom="3px"),
+                    rx.text(NotasState.f_valor_total_fmt, size="4",
+                            font_weight="700", color="#1e293b"),
+                    width="100%",
+                ),
+                columns="6", spacing="3", width="100%", align="end",
             ),
-            spacing="2", align="center",
+            padding="0.75em",
+            background="#f8fafc", border="1px solid #e2e8f0",
+            border_radius="6px", width="100%",
         ),
         spacing="3", width="100%",
     )
@@ -1406,7 +2171,7 @@ def _nota_table_row(rec: NotaRecord) -> rx.Component:
                 rx.icon_button(
                     rx.icon("trash-2", size=14),
                     variant="ghost", color_scheme="red", size="1",
-                    on_click=lambda: NotasState.delete(rec.id),
+                    on_click=lambda: NotasState.request_delete(rec.id),
                 ),
                 spacing="1",
             )
@@ -1416,19 +2181,20 @@ def _nota_table_row(rec: NotaRecord) -> rx.Component:
 
 def _notas_tab() -> rx.Component:
     return rx.vstack(
+        _filtros_notas(),
         rx.card(
             rx.table.root(
                 rx.table.header(
                     rx.table.row(
-                        rx.table.column_header_cell("Data", color="#334155"),
-                        rx.table.column_header_cell("Nota", color="#334155"),
-                        rx.table.column_header_cell("Fornecedor", color="#334155"),
-                        rx.table.column_header_cell("Total", color="#334155"),
-                        rx.table.column_header_cell("Itens", color="#334155"),
+                        _sort_th_notas("Data", "data"),
+                        _sort_th_notas("Nota", "num_nota"),
+                        _sort_th_notas("Fornecedor", "fornecedor"),
+                        _sort_th_notas("Total", "valor_total"),
+                        _sort_th_notas("Itens", "num_itens"),
                         rx.table.column_header_cell("Forma Pgto.", color="#334155"),
                         rx.table.column_header_cell("Reemb.", color="#334155"),
                         rx.table.column_header_cell("Tipo Pgto.", color="#334155"),
-                        rx.table.column_header_cell("Status", color="#334155"),
+                        _sort_th_notas("Status", "status"),
                         rx.table.column_header_cell(""),
                     )
                 ),
@@ -1437,60 +2203,64 @@ def _notas_tab() -> rx.Component:
             ),
             width="100%", background="white", overflow_x="auto",
         ),
-        spacing="0", width="100%",
+        spacing="3", width="100%",
     )
 
 
 # ── Tabela de Itens ────────────────────────────────────────────────────────────
 
 def _itens_tab() -> rx.Component:
-    return rx.card(
-        rx.table.root(
-            rx.table.header(
-                rx.table.row(
-                    rx.table.column_header_cell("Data", color="#334155"),
-                    rx.table.column_header_cell("Nota", color="#334155"),
-                    rx.table.column_header_cell("Fornecedor", color="#334155"),
-                    rx.table.column_header_cell("Produto", color="#334155"),
-                    rx.table.column_header_cell("Qtd", color="#334155"),
-                    rx.table.column_header_cell("Un", color="#334155"),
-                    rx.table.column_header_cell("P. Unit.", color="#334155"),
-                    rx.table.column_header_cell("Total", color="#334155"),
-                    rx.table.column_header_cell("Cl.1", color="#334155"),
-                    rx.table.column_header_cell("Cl.2", color="#334155"),
-                    rx.table.column_header_cell("Cl.3", color="#334155"),
-                    rx.table.column_header_cell("Cl.4", color="#334155"),
-                )
-            ),
-            rx.table.body(
-                rx.foreach(
-                    NotasState.todos_itens,
-                    lambda item: rx.table.row(
-                        rx.table.cell(rx.text(item.data, size="1", white_space="nowrap")),
-                        rx.table.cell(rx.text(item.num_nota, size="1")),
-                        rx.table.cell(rx.text(item.fornecedor, size="1")),
-                        rx.table.cell(rx.text(item.produto, size="1", font_weight="500")),
-                        rx.table.cell(rx.text(item.quantidade.to_string(), size="1")),
-                        rx.table.cell(rx.badge(item.unidade, variant="soft", size="1")),
-                        rx.table.cell(
-                            rx.text("R$ " + item.preco_unitario.to_string(), size="1")
+    return rx.vstack(
+        _filtros_itens(),
+        rx.card(
+            rx.table.root(
+                rx.table.header(
+                    rx.table.row(
+                        _sort_th_itens("Data", "data"),
+                        _sort_th_itens("Nota", "num_nota"),
+                        _sort_th_itens("Fornecedor", "fornecedor"),
+                        _sort_th_itens("Produto", "produto"),
+                        _sort_th_itens("Qtd", "quantidade"),
+                        rx.table.column_header_cell("Un", color="#334155"),
+                        _sort_th_itens("P. Unit.", "preco_unitario"),
+                        _sort_th_itens("Total", "valor_total"),
+                        rx.table.column_header_cell("Cl.1", color="#334155"),
+                        rx.table.column_header_cell("Cl.2", color="#334155"),
+                        rx.table.column_header_cell("Cl.3", color="#334155"),
+                        rx.table.column_header_cell("Cl.4", color="#334155"),
+                    )
+                ),
+                rx.table.body(
+                    rx.foreach(
+                        NotasState.todos_itens,
+                        lambda item: rx.table.row(
+                            rx.table.cell(rx.text(item.data, size="1", white_space="nowrap")),
+                            rx.table.cell(rx.text(item.num_nota, size="1")),
+                            rx.table.cell(rx.text(item.fornecedor, size="1")),
+                            rx.table.cell(rx.text(item.produto, size="1", font_weight="500")),
+                            rx.table.cell(rx.text(item.quantidade.to_string(), size="1")),
+                            rx.table.cell(rx.badge(item.unidade, variant="soft", size="1")),
+                            rx.table.cell(
+                                rx.text("R$ " + item.preco_unitario.to_string(), size="1")
+                            ),
+                            rx.table.cell(
+                                rx.text(
+                                    "R$ " + item.valor_total.to_string(),
+                                    size="1", font_weight="600",
+                                )
+                            ),
+                            rx.table.cell(rx.text(item.classificacao_1, size="1")),
+                            rx.table.cell(rx.text(item.classificacao_2, size="1")),
+                            rx.table.cell(rx.text(item.classificacao_3, size="1")),
+                            rx.table.cell(rx.text(item.classificacao_4, size="1")),
                         ),
-                        rx.table.cell(
-                            rx.text(
-                                "R$ " + item.valor_total.to_string(),
-                                size="1", font_weight="600",
-                            )
-                        ),
-                        rx.table.cell(rx.text(item.classificacao_1, size="1")),
-                        rx.table.cell(rx.text(item.classificacao_2, size="1")),
-                        rx.table.cell(rx.text(item.classificacao_3, size="1")),
-                        rx.table.cell(rx.text(item.classificacao_4, size="1")),
-                    ),
-                )
+                    )
+                ),
+                width="100%",
             ),
-            width="100%",
+            width="100%", background="white", overflow_x="auto",
         ),
-        width="100%", background="white", overflow_x="auto",
+        spacing="3", width="100%",
     )
 
 
@@ -1555,14 +2325,46 @@ def _nota_import_dialog() -> rx.Component:
                         width="100%", cursor="pointer",
                         _hover={"border_color": "#94a3b8", "background": "#f8fafc"},
                     ),
+                    rx.cond(
+                        rx.selected_files("nota_upload").length() > 0,
+                        rx.hstack(
+                            rx.icon("file-check", size=14, color="#16a34a"),
+                            rx.text(
+                                rx.selected_files("nota_upload")[0],
+                                size="2", color="#1e293b", font_weight="500",
+                            ),
+                            spacing="2", align="center",
+                            padding="0.5em 0.75em",
+                            background="#f0fdf4",
+                            border="1px solid #86efac",
+                            border_radius="6px",
+                            width="100%",
+                        ),
+                        rx.box(),
+                    ),
                     rx.hstack(
                         rx.spacer(),
                         rx.button(
                             "Cancelar", variant="soft", color_scheme="gray",
                             on_click=NotasState.set_nota_import_dialog_open(False),
+                            disabled=NotasState.nota_import_processando,
                         ),
                         rx.button(
-                            rx.icon("scan", size=14), "Processar", color_scheme="violet",
+                            rx.cond(
+                                NotasState.nota_import_processando,
+                                rx.hstack(
+                                    rx.spinner(size="1"),
+                                    rx.text("Processando..."),
+                                    spacing="2", align="center",
+                                ),
+                                rx.hstack(
+                                    rx.icon("scan", size=14),
+                                    rx.text("Processar"),
+                                    spacing="1", align="center",
+                                ),
+                            ),
+                            color_scheme="violet",
+                            disabled=NotasState.nota_import_processando,
                             on_click=NotasState.handle_nota_upload(
                                 rx.upload_files(upload_id="nota_upload")
                             ),
@@ -1575,155 +2377,145 @@ def _nota_import_dialog() -> rx.Component:
             rx.cond(
                 NotasState.nota_import_step == "loading",
                 rx.vstack(
-                    rx.spinner(size="3"),
-                    rx.text("Analisando a nota fiscal com IA...", size="3", color="#475569"),
+                    rx.spinner(size="3", color="#7c3aed"),
+                    rx.text(
+                        "Lendo a nota fiscal com Inteligência Artificial...",
+                        size="3", font_weight="600", color="#1e293b",
+                    ),
+                    rx.text(
+                        "Isso pode levar alguns segundos. Por favor, aguarde.",
+                        size="2", color="#64748b",
+                    ),
                     align="center", padding="3em", spacing="3",
                 ),
             ),
             rx.cond(
-                NotasState.nota_import_step == "preview",
+                NotasState.nota_import_step == "fornecedor_novo",
                 rx.vstack(
-                    rx.box(
-                        rx.text("Dados da Nota", size="2", font_weight="600",
-                                color="#1e293b", margin_bottom="0.75em"),
-                        rx.grid(
-                            rx.box(
-                                rx.text("Data", size="1", color="#475569", margin_bottom="3px"),
-                                rx.input(type="date", value=NotasState.nota_h_data,
-                                         on_change=NotasState.set_nota_h_data,
-                                         width="100%", size="2"),
-                                width="100%",
-                            ),
-                            rx.box(
-                                rx.text("Nº Nota", size="1", color="#475569", margin_bottom="3px"),
-                                rx.input(value=NotasState.nota_h_num_nota,
-                                         on_change=NotasState.set_nota_h_num_nota,
-                                         width="100%", size="2"),
-                                width="100%",
-                            ),
-                            rx.box(
-                                rx.text("Fornecedor", size="1", color="#475569", margin_bottom="3px"),
-                                rx.input(value=NotasState.nota_h_fornecedor,
-                                         on_change=NotasState.set_nota_h_fornecedor,
-                                         width="100%", size="2"),
-                                width="100%",
-                            ),
-                            rx.box(
-                                rx.text("Forma de Pagamento", size="1", color="#475569",
-                                        margin_bottom="3px"),
-                                rx.input(value=NotasState.nota_h_forma_pagamento,
-                                         on_change=NotasState.set_nota_h_forma_pagamento,
-                                         width="100%", size="2"),
-                                width="100%",
-                            ),
-                            rx.box(
-                                rx.text("Observação", size="1", color="#475569", margin_bottom="3px"),
-                                rx.input(value=NotasState.nota_h_observacao,
-                                         on_change=NotasState.set_nota_h_observacao,
-                                         width="100%", size="2"),
-                                width="100%",
-                            ),
-                            columns="2", spacing="3", width="100%",
-                        ),
-                        padding="0.75em",
-                        background="#f8fafc", border="1px solid #e2e8f0",
-                        border_radius="6px", width="100%",
-                    ),
-                    rx.hstack(
-                        rx.text("Itens da Nota", size="2", font_weight="600", color="#1e293b"),
-                        rx.text(
-                            NotasState.nota_import_items.length().to_string() + " item(s)",
-                            size="1", color="#64748b",
-                        ),
-                        spacing="3", align="center",
-                    ),
-                    rx.box(
-                        rx.table.root(
-                            rx.table.header(
-                                rx.table.row(
-                                    rx.table.column_header_cell("✓", color="#334155"),
-                                    rx.table.column_header_cell("Produto", color="#334155"),
-                                    rx.table.column_header_cell("Qtd", color="#334155"),
-                                    rx.table.column_header_cell("Un", color="#334155"),
-                                    rx.table.column_header_cell("P. Unit.", color="#334155"),
-                                    rx.table.column_header_cell("Total", color="#334155"),
-                                    rx.table.column_header_cell("", color="#334155"),
-                                )
-                            ),
-                            rx.table.body(
-                                rx.foreach(
-                                    NotasState.nota_import_items, _nota_import_item_row
-                                )
-                            ),
-                            width="100%",
-                        ),
-                        max_height="220px", overflow_y="auto",
-                        border="1px solid #e2e8f0", border_radius="6px", width="100%",
+                    rx.callout(
+                        "CNPJ/CPF " + NotasState.nota_import_cnpj + " não está cadastrado. Preencha os dados abaixo para cadastrar, ou selecione um fornecedor já existente.",
+                        icon="user-plus", color_scheme="amber", variant="soft", width="100%",
                     ),
                     rx.cond(
-                        NotasState.nota_edit_idx >= 0,
+                        NotasState.nf_error != "",
+                        rx.callout(NotasState.nf_error, icon="triangle-alert",
+                                   color_scheme="red", variant="soft", width="100%"),
+                        rx.box(),
+                    ),
+                    rx.grid(
                         rx.box(
-                            rx.separator(width="100%", margin_y="0.5em"),
-                            rx.text("Editar Item", size="2", font_weight="600",
-                                    color="#1e293b", margin_bottom="0.5em"),
-                            rx.grid(
-                                rx.box(
-                                    rx.text("Produto *", size="1", color="#475569", margin_bottom="3px"),
-                                    rx.input(value=NotasState.nota_edit_produto,
-                                             on_change=NotasState.set_nota_edit_produto,
-                                             width="100%", size="2"),
-                                    width="100%",
-                                ),
-                                rx.box(
-                                    rx.text("Quantidade", size="1", color="#475569", margin_bottom="3px"),
-                                    rx.input(value=NotasState.nota_edit_quantidade,
-                                             on_change=NotasState.set_nota_edit_quantidade,
-                                             width="100%", size="2"),
-                                    width="100%",
-                                ),
-                                rx.box(
-                                    rx.text("Unidade", size="1", color="#475569", margin_bottom="3px"),
-                                    rx.select(UNIDADES, value=NotasState.nota_edit_unidade,
-                                              on_change=NotasState.set_nota_edit_unidade,
-                                              width="100%", size="2"),
-                                    width="100%",
-                                ),
-                                rx.box(
-                                    rx.text("Preço Unitário (R$)", size="1", color="#475569",
-                                            margin_bottom="3px"),
-                                    rx.input(value=NotasState.nota_edit_preco_unitario,
-                                             on_change=NotasState.set_nota_edit_preco_unitario,
-                                             width="100%", size="2"),
-                                    width="100%",
-                                ),
-                                columns="4", spacing="3", width="100%",
-                            ),
-                            rx.hstack(
-                                rx.spacer(),
-                                rx.button("Cancelar", variant="soft", color_scheme="gray", size="2",
-                                          on_click=NotasState.cancel_edit_nota_item),
-                                rx.button("Salvar Item", color_scheme="blue", size="2",
-                                          on_click=NotasState.save_edit_nota_item),
-                                spacing="2", margin_top="0.5em",
-                            ),
+                            rx.text("Nome *", size="1", color="#475569", margin_bottom="3px"),
+                            rx.input(value=NotasState.nf_nome, on_change=NotasState.set_nf_nome,
+                                     placeholder="Nome ou nome fantasia", width="100%", size="2"),
                             width="100%",
                         ),
-                        rx.box(),
+                        rx.box(
+                            rx.text("Razão Social", size="1", color="#475569", margin_bottom="3px"),
+                            rx.input(value=NotasState.nf_razao_social, on_change=NotasState.set_nf_razao_social,
+                                     placeholder="Razão social completa", width="100%", size="2"),
+                            width="100%",
+                        ),
+                        columns="2", spacing="3", width="100%",
+                    ),
+                    rx.grid(
+                        rx.box(
+                            rx.text("CNPJ / CPF *", size="1", color="#475569", margin_bottom="3px"),
+                            rx.input(value=NotasState.nf_cnpj_cpf, on_change=NotasState.set_nf_cnpj_cpf,
+                                     width="100%", size="2"),
+                            width="100%",
+                        ),
+                        rx.box(
+                            rx.text("Telefone", size="1", color="#475569", margin_bottom="3px"),
+                            rx.input(value=NotasState.nf_telefone, on_change=NotasState.set_nf_telefone,
+                                     placeholder="(00) 00000-0000", width="100%", size="2"),
+                            width="100%",
+                        ),
+                        columns="2", spacing="3", width="100%",
+                    ),
+                    rx.box(
+                        rx.text("Endereço", size="1", color="#475569", margin_bottom="3px"),
+                        rx.input(value=NotasState.nf_endereco, on_change=NotasState.set_nf_endereco,
+                                 placeholder="Rua, número, cidade — UF", width="100%", size="2"),
+                        width="100%",
+                    ),
+                    rx.box(
+                        rx.text("E-mail", size="1", color="#475569", margin_bottom="3px"),
+                        rx.input(value=NotasState.nf_email, on_change=NotasState.set_nf_email,
+                                 placeholder="contato@empresa.com.br", width="100%", size="2"),
+                        width="100%",
                     ),
                     rx.hstack(
                         rx.spacer(),
-                        rx.button("Voltar", variant="soft", color_scheme="gray",
-                                  on_click=NotasState.set_nota_import_step("upload")),
                         rx.button(
-                            rx.icon("download", size=14), "Importar", color_scheme="green",
-                            on_click=NotasState.confirmar_nota_import,
+                            rx.icon("users", size=14), "Selecionar Existente",
+                            variant="soft", color_scheme="gray",
+                            on_click=NotasState.ir_selecionar_fornecedor,
+                        ),
+                        rx.button(
+                            rx.icon("user-check", size=14), "Cadastrar e Continuar",
+                            color_scheme="blue", on_click=NotasState.salvar_novo_fornecedor,
                         ),
                         spacing="2", margin_top="0.75em", width="100%",
                     ),
                     spacing="3", width="100%",
                 ),
             ),
-            max_width="800px", max_height="88vh", overflow_y="auto",
+            rx.cond(
+                NotasState.nota_import_step == "fornecedor_selecionar",
+                rx.vstack(
+                    rx.callout(
+                        "CNPJ/CPF não identificado na nota. Selecione o fornecedor cadastrado ou cadastre um novo.",
+                        icon="search", color_scheme="blue", variant="soft", width="100%",
+                    ),
+                    rx.cond(
+                        NotasState.nf_error != "",
+                        rx.callout(NotasState.nf_error, icon="triangle-alert",
+                                   color_scheme="red", variant="soft", width="100%"),
+                        rx.box(),
+                    ),
+                    rx.box(
+                        rx.text("Fornecedor *", size="1", color="#475569", margin_bottom="3px"),
+                        rx.cond(
+                            NotasState.todos_fornecedores.length() > 0,
+                            rx.select(
+                                NotasState.fornecedor_nomes,
+                                value=NotasState.nf_selected_nome,
+                                on_change=NotasState.set_nf_selected_nome,
+                                placeholder="Selecionar fornecedor...",
+                                width="100%", size="2",
+                            ),
+                            rx.callout(
+                                "Nenhum fornecedor cadastrado.",
+                                icon="info", color_scheme="gray", variant="soft", size="1",
+                            ),
+                        ),
+                        width="100%",
+                    ),
+                    rx.hstack(
+                        rx.spacer(),
+                        rx.button(
+                            rx.icon("user-plus", size=14), "Cadastrar Novo",
+                            variant="soft", color_scheme="blue",
+                            on_click=NotasState.ir_cadastrar_fornecedor_novo,
+                        ),
+                        rx.button(
+                            "Continuar", color_scheme="blue",
+                            on_click=NotasState.confirmar_fornecedor_selecionar,
+                        ),
+                        spacing="2", margin_top="0.75em", width="100%",
+                    ),
+                    spacing="3", width="100%",
+                ),
+            ),
+            rx.cond(
+                NotasState.nota_import_step == "preview",
+                rx.vstack(
+                    rx.spinner(size="3"),
+                    rx.text("Abrindo formulário...", size="3", color="#475569"),
+                    align="center", padding="3em", spacing="3",
+                ),
+            ),
+            max_width="680px", max_height="88vh", overflow_y="auto",
         ),
         open=NotasState.nota_import_dialog_open,
         on_open_change=NotasState.set_nota_import_dialog_open,
@@ -1732,7 +2524,7 @@ def _nota_import_dialog() -> rx.Component:
 
 # ── Filtros ────────────────────────────────────────────────────────────────────
 
-def _filtros_panel() -> rx.Component:
+def _filtros_notas() -> rx.Component:
     return rx.card(
         rx.vstack(
             rx.hstack(
@@ -1766,6 +2558,16 @@ def _filtros_panel() -> rx.Component:
                     width="100%",
                 ),
                 rx.box(
+                    rx.text("Forma de Pagamento", size="1", color="#475569", margin_bottom="3px"),
+                    rx.select(
+                        FORMAS_PAGAMENTO,
+                        value=NotasState.filtro_forma_pagamento,
+                        on_change=NotasState.set_filtro_forma_pagamento,
+                        width="100%", size="2", placeholder="Todas",
+                    ),
+                    width="100%",
+                ),
+                rx.box(
                     rx.text("Valor mínimo (R$)", size="1", color="#475569", margin_bottom="3px"),
                     rx.input(placeholder="0,00", value=NotasState.filtro_valor_min,
                              on_change=NotasState.set_filtro_valor_min, width="100%", size="2"),
@@ -1777,16 +2579,98 @@ def _filtros_panel() -> rx.Component:
                              on_change=NotasState.set_filtro_valor_max, width="100%", size="2"),
                     width="100%",
                 ),
-                rx.hstack(
-                    rx.button(rx.icon("search", size=14), "Filtrar",
-                              on_click=NotasState.aplicar_filtros,
-                              color_scheme="blue", size="2", width="100%"),
-                    rx.button(rx.icon("x", size=14), "Limpar",
-                              on_click=NotasState.limpar_filtros,
-                              variant="soft", color_scheme="gray", size="2", width="100%"),
-                    spacing="2", width="100%", align_self="end", padding_top="1.2em",
+                columns="6", spacing="3", width="100%",
+            ),
+            rx.hstack(
+                rx.button(
+                    rx.icon("search", size=14), "Filtrar",
+                    on_click=NotasState.aplicar_filtros,
+                    color_scheme="blue", size="2",
+                ),
+                rx.button(
+                    rx.icon("x", size=14), "Limpar Filtros",
+                    on_click=NotasState.limpar_filtros,
+                    variant="soft", color_scheme="gray", size="2",
+                ),
+                spacing="2",
+            ),
+            spacing="3", width="100%",
+        ),
+        background="white", width="100%", padding="1em 1.25em",
+    )
+
+
+def _filtros_itens() -> rx.Component:
+    return rx.card(
+        rx.vstack(
+            rx.hstack(
+                rx.icon("filter", size=15, color="#475569"),
+                rx.text("Filtros", size="2", font_weight="600", color="#1e293b"),
+                spacing="2", align="center",
+            ),
+            rx.grid(
+                rx.box(
+                    rx.text("Data inicial", size="1", color="#475569", margin_bottom="3px"),
+                    rx.input(type="date", value=NotasState.filtro_item_data_inicio,
+                             on_change=NotasState.set_filtro_item_data_inicio, width="100%", size="2"),
+                    width="100%",
+                ),
+                rx.box(
+                    rx.text("Data final", size="1", color="#475569", margin_bottom="3px"),
+                    rx.input(type="date", value=NotasState.filtro_item_data_fim,
+                             on_change=NotasState.set_filtro_item_data_fim, width="100%", size="2"),
+                    width="100%",
+                ),
+                rx.box(
+                    rx.text("Fornecedor", size="1", color="#475569", margin_bottom="3px"),
+                    rx.input(
+                        placeholder="Buscar...", value=NotasState.filtro_item_fornecedor,
+                        on_change=NotasState.set_filtro_item_fornecedor,
+                        on_key_down=lambda k: rx.cond(
+                            k == "Enter", NotasState.aplicar_filtros_itens(), rx.noop()
+                        ),
+                        width="100%", size="2",
+                    ),
+                    width="100%",
+                ),
+                rx.box(
+                    rx.text("Produto", size="1", color="#475569", margin_bottom="3px"),
+                    rx.input(
+                        placeholder="Buscar...", value=NotasState.filtro_item_produto,
+                        on_change=NotasState.set_filtro_item_produto,
+                        on_key_down=lambda k: rx.cond(
+                            k == "Enter", NotasState.aplicar_filtros_itens(), rx.noop()
+                        ),
+                        width="100%", size="2",
+                    ),
+                    width="100%",
+                ),
+                rx.box(
+                    rx.text("Valor mínimo (R$)", size="1", color="#475569", margin_bottom="3px"),
+                    rx.input(placeholder="0,00", value=NotasState.filtro_item_valor_min,
+                             on_change=NotasState.set_filtro_item_valor_min, width="100%", size="2"),
+                    width="100%",
+                ),
+                rx.box(
+                    rx.text("Valor máximo (R$)", size="1", color="#475569", margin_bottom="3px"),
+                    rx.input(placeholder="0,00", value=NotasState.filtro_item_valor_max,
+                             on_change=NotasState.set_filtro_item_valor_max, width="100%", size="2"),
+                    width="100%",
                 ),
                 columns="6", spacing="3", width="100%",
+            ),
+            rx.hstack(
+                rx.button(
+                    rx.icon("search", size=14), "Filtrar",
+                    on_click=NotasState.aplicar_filtros_itens,
+                    color_scheme="blue", size="2",
+                ),
+                rx.button(
+                    rx.icon("x", size=14), "Limpar Filtros",
+                    on_click=NotasState.limpar_filtros_itens,
+                    variant="soft", color_scheme="gray", size="2",
+                ),
+                spacing="2",
             ),
             spacing="3", width="100%",
         ),
@@ -1796,10 +2680,41 @@ def _filtros_panel() -> rx.Component:
 
 # ── Página ─────────────────────────────────────────────────────────────────────
 
+def _delete_confirm_dialog() -> rx.Component:
+    return rx.dialog.root(
+        rx.dialog.content(
+            rx.dialog.title("Confirmar Exclusão"),
+            rx.text(
+                "Tem certeza que deseja excluir esta nota fiscal? "
+                "Todos os itens e parcelas vinculados também serão removidos. "
+                "Esta ação não pode ser desfeita.",
+                size="2", color="#475569",
+            ),
+            rx.hstack(
+                rx.spacer(),
+                rx.button(
+                    "Cancelar", variant="soft", color_scheme="gray",
+                    on_click=NotasState.cancel_delete,
+                ),
+                rx.button(
+                    rx.icon("trash-2", size=14), "Excluir",
+                    color_scheme="red",
+                    on_click=NotasState.confirm_delete,
+                ),
+                spacing="2", margin_top="1.25em",
+            ),
+            max_width="420px",
+        ),
+        open=NotasState.delete_confirm_open,
+        on_open_change=NotasState.set_delete_confirm_open,
+    )
+
+
 def notas_page() -> rx.Component:
     return page_layout(
         rx.vstack(
             _nota_import_dialog(),
+            _delete_confirm_dialog(),
             rx.grid(
                 _kpi_card("Valor Total", NotasState.total_geral_fmt, "sigma", "#3b82f6"),
                 _kpi_card("Total do Mês", NotasState.total_mes_fmt, "calendar", "#16a34a"),
@@ -1842,7 +2757,6 @@ def notas_page() -> rx.Component:
                 ),
                 spacing="2", width="100%", margin_bottom="0.5em",
             ),
-            _filtros_panel(),
             rx.tabs.root(
                 rx.tabs.list(
                     rx.tabs.trigger(

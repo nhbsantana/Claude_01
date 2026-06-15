@@ -3,6 +3,21 @@ from sqlmodel import SQLModel, Field, Column
 from sqlalchemy import JSON, Integer, UniqueConstraint
 
 
+class Fornecedor(SQLModel, table=True):
+    __tablename__ = "fornecedor"
+
+    id_fornecedor: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    nome: str = ""
+    razao_social: str = ""
+    cnpj_cpf: str = ""
+    endereco: str = ""
+    telefone: str = ""
+    email: str = ""
+
+
 class Nota(SQLModel, table=True):
     __tablename__ = "nota"
 
@@ -13,11 +28,19 @@ class Nota(SQLModel, table=True):
     data: str = ""
     num_nota: str = ""
     fornecedor: str = ""
+    cnpj_cpf: str = ""
+    id_fornecedor: Optional[int] = Field(default=None)
+    valor_produtos: float = 0.0
+    desconto: float = 0.0
+    multa: float = 0.0
+    juros: float = 0.0
+    frete: float = 0.0
     valor_total: float = 0.0
     observacao: str = ""
     forma_pagamento: str = ""
     tipo_pagamento: str = "à vista"
     responsavel: str = ""
+    intermediario: str = ""
     reembolsado: bool = False
     quitado: bool = False
     ids_parcela: List[int] = Field(default_factory=list, sa_column=Column(JSON))
@@ -48,7 +71,6 @@ class Parcela(SQLModel, table=True):
         default=None,
         sa_column=Column(Integer, primary_key=True, autoincrement=True),
     )
-    # Coluna DB mantém nome "id_contabil" para compatibilidade com schema existente
     id_nota: int = Field(default=0, sa_column=Column("id_contabil", Integer))
     num_parcela: int = 1
     total_parcelas: int = 1
@@ -64,7 +86,6 @@ class ItemNota(SQLModel, table=True):
         default=None,
         sa_column=Column(Integer, primary_key=True, autoincrement=True),
     )
-    # Coluna DB mantém nome "id_contabil" para compatibilidade com schema existente
     id_nota: int = Field(default=0, sa_column=Column("id_contabil", Integer))
     data: str = ""
     num_nota: str = ""

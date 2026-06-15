@@ -6,7 +6,7 @@ from gestao_rural.auth import AuthState
 from gestao_rural.models import ItemNota
 
 
-UNIDADES = ["un", "kg", "g", "t", "L", "mL", "saco", "cx", "m", "m²", "m³", "hora"]
+UNIDADES = ["un", "pc", "kg", "g", "t", "L", "mL", "saco", "cx", "m", "m²", "m³", "hora"]
 
 
 class ItemNotaRecord(BaseModel):

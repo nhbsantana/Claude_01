@@ -81,6 +81,9 @@ class FinanceiroState(AuthState):
     import_conta: str = ""
     import_error: str = ""
 
+    fin_sort_col: str = "data"
+    fin_sort_asc: bool = False
+
     @rx.var
     def total_geral_fmt(self) -> str:
         return f"R$ {self.total_geral:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
@@ -189,6 +192,7 @@ class FinanceiroState(AuthState):
                 )
                 for r in rows
             ]
+            self._apply_fin_sort()
 
     def _sync_parcela_links(self, financeiro_id: int, ids_parcela: List[int], session):
         # Remove links antigos para este financeiro
@@ -300,6 +304,19 @@ class FinanceiroState(AuthState):
 
     def set_import_conta(self, v: str): self.import_conta = v
     def set_import_step(self, v: str): self.import_step = v
+
+    def set_fin_sort(self, col: str):
+        if self.fin_sort_col == col:
+            self.fin_sort_asc = not self.fin_sort_asc
+        else:
+            self.fin_sort_col = col
+            self.fin_sort_asc = True
+        self._apply_fin_sort()
+
+    def _apply_fin_sort(self):
+        col = self.fin_sort_col
+        rev = not self.fin_sort_asc
+        self.records = sorted(self.records, key=lambda r: getattr(r, col), reverse=rev)
 
     def open_import(self):
         self.import_step = "upload"
@@ -418,6 +435,28 @@ class FinanceiroState(AuthState):
 
 
 # ── UI ─────────────────────────────────────────────────────────────────────────
+
+def _sort_th_fin(label: str, col: str) -> rx.Component:
+    return rx.table.column_header_cell(
+        rx.hstack(
+            rx.text(label, color="#334155"),
+            rx.cond(
+                FinanceiroState.fin_sort_col == col,
+                rx.cond(
+                    FinanceiroState.fin_sort_asc,
+                    rx.icon("chevron-up", size=11, color="#3b82f6"),
+                    rx.icon("chevron-down", size=11, color="#3b82f6"),
+                ),
+                rx.icon("chevrons-up-down", size=11, color="#cbd5e1"),
+            ),
+            spacing="1", align="center",
+        ),
+        cursor="pointer",
+        on_click=FinanceiroState.set_fin_sort(col),
+        _hover={"background": "#f1f5f9"},
+        user_select="none",
+    )
+
 
 def _form_field(label: str, component: rx.Component) -> rx.Component:
     return rx.box(
@@ -611,6 +650,23 @@ def _import_dialog() -> rx.Component:
                         width="100%",
                         cursor="pointer",
                         _hover={"border_color": "#94a3b8", "background": "#f8fafc"},
+                    ),
+                    rx.cond(
+                        rx.selected_files("extrato_upload").length() > 0,
+                        rx.hstack(
+                            rx.icon("file-check", size=14, color="#16a34a"),
+                            rx.text(
+                                rx.selected_files("extrato_upload")[0],
+                                size="2", color="#1e293b", font_weight="500",
+                            ),
+                            spacing="2", align="center",
+                            padding="0.5em 0.75em",
+                            background="#f0fdf4",
+                            border="1px solid #86efac",
+                            border_radius="6px",
+                            width="100%",
+                        ),
+                        rx.box(),
                     ),
                     rx.hstack(
                         rx.spacer(),
@@ -868,11 +924,11 @@ def financeiro_page() -> rx.Component:
                 rx.table.root(
                     rx.table.header(
                         rx.table.row(
-                            rx.table.column_header_cell("Data", color="#334155"),
-                            rx.table.column_header_cell("Recebedor", color="#334155"),
-                            rx.table.column_header_cell("Vl. Extrato", color="#334155"),
-                            rx.table.column_header_cell("Vl. Sítio", color="#334155"),
-                            rx.table.column_header_cell("Modalidade", color="#334155"),
+                            _sort_th_fin("Data", "data"),
+                            _sort_th_fin("Recebedor", "recebedor"),
+                            _sort_th_fin("Vl. Extrato", "valor_extrato"),
+                            _sort_th_fin("Vl. Sítio", "valor_sitio"),
+                            _sort_th_fin("Modalidade", "modalidade"),
                             rx.table.column_header_cell("Observação", color="#334155"),
                             rx.table.column_header_cell("Parcelas", color="#334155"),
                             rx.table.column_header_cell(""),
