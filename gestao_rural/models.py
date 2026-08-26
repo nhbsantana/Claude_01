@@ -18,6 +18,20 @@ class Fornecedor(SQLModel, table=True):
     email: str = ""
 
 
+class Conta(SQLModel, table=True):
+    __tablename__ = "conta"
+
+    id_conta: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    nome: str = ""
+    banco: str = ""
+    agencia: str = ""
+    numero_conta: str = ""
+    observacao: str = ""
+
+
 class Nota(SQLModel, table=True):
     __tablename__ = "nota"
 
@@ -56,6 +70,7 @@ class Financeiro(SQLModel, table=True):
     data: str = ""
     banco_origem: str = ""
     conta: str = ""
+    id_conta: Optional[int] = Field(default=None)
     valor_extrato: float = 0.0
     valor_sitio: float = 0.0
     observacao: str = ""
@@ -71,7 +86,7 @@ class Parcela(SQLModel, table=True):
         default=None,
         sa_column=Column(Integer, primary_key=True, autoincrement=True),
     )
-    id_nota: int = Field(default=0, sa_column=Column("id_contabil", Integer))
+    id_nota: int = Field(default=0, sa_column=Column("id_nota", Integer))
     num_parcela: int = 1
     total_parcelas: int = 1
     data_vencimento: str = ""
@@ -86,7 +101,7 @@ class ItemNota(SQLModel, table=True):
         default=None,
         sa_column=Column(Integer, primary_key=True, autoincrement=True),
     )
-    id_nota: int = Field(default=0, sa_column=Column("id_contabil", Integer))
+    id_nota: int = Field(default=0, sa_column=Column("id_nota", Integer))
     data: str = ""
     num_nota: str = ""
     produto: str = ""

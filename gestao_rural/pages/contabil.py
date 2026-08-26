@@ -7,7 +7,7 @@ from sqlmodel import select
 import reflex as rx
 
 from gestao_rural.auth import AuthState
-from gestao_rural.models import Contabil, Parcela, ClassificacaoOpcoes, ItemNota
+from gestao_rural.models import Nota, Parcela, ClassificacaoOpcoes, ItemNota
 from gestao_rural.nota_parser import ItemNotaImport, parse_nota_fiscal
 from gestao_rural.components.layout import page_layout
 from gestao_rural.pages.itens_nota import UNIDADES, ItemNotaState, itens_nota_dialog
@@ -39,7 +39,7 @@ def _add_months(base: datetime.date, months: int) -> datetime.date:
 
 def _compute_status(parcelas: list, hoje: str) -> str:
     if not parcelas:
-        return "pendente"
+        return "em dia"
     if all(p.id_financeiro is not None for p in parcelas):
         return "quitado"
     if any(
@@ -65,7 +65,7 @@ class ContabilRecord(BaseModel):
     responsavel: str = ""
     reembolsado: bool = False
     quitado: bool = False
-    status: str = "pendente"
+    status: str = "em dia"
     observacao: str = ""
     forma_pagamento: str = ""
     tipo_pagamento: str = "à vista"
@@ -96,6 +96,7 @@ class ContabilState(AuthState):
     filtro_fornecedor: str = ""
     filtro_valor_min: str = ""
     filtro_valor_max: str = ""
+    show_all: bool = False
 
     total_geral: float = 0.0
     total_mes: float = 0.0
@@ -154,6 +155,9 @@ class ContabilState(AuthState):
     f_num_parcelas: int = 2
     f_data_primeira_parcela: str = ""
 
+    def toggle_show_all(self):
+        self.show_all = not self.show_all
+
     def on_page_load(self):
         if not self.is_logged_in:
             return rx.redirect("/login")
@@ -177,58 +181,58 @@ class ContabilState(AuthState):
         hoje_str = hoje.isoformat()
 
         with rx.session() as session:
-            all_rows = session.exec(select(Contabil)).all()
-            self.total_geral = sum(r.valor for r in all_rows)
-            self.total_mes = sum(r.valor for r in all_rows if r.data.startswith(mes_atual))
-            self.total_ano = sum(r.valor for r in all_rows if r.data.startswith(ano_atual))
+            all_rows = session.exec(select(Nota)).all()
+            self.total_geral = sum(r.valor_total for r in all_rows)
+            self.total_mes = sum(r.valor_total for r in all_rows if r.data.startswith(mes_atual))
+            self.total_ano = sum(r.valor_total for r in all_rows if r.data.startswith(ano_atual))
 
-            query = select(Contabil)
+            query = select(Nota)
             if self.filtro_data_inicio:
-                query = query.where(Contabil.data >= self.filtro_data_inicio)
+                query = query.where(Nota.data >= self.filtro_data_inicio)
             if self.filtro_data_fim:
-                query = query.where(Contabil.data <= self.filtro_data_fim)
+                query = query.where(Nota.data <= self.filtro_data_fim)
             if self.filtro_fornecedor:
-                query = query.where(Contabil.fornecedor.ilike(f"%{self.filtro_fornecedor}%"))
+                query = query.where(Nota.fornecedor.ilike(f"%{self.filtro_fornecedor}%"))
             if self.filtro_valor_min:
                 try:
                     query = query.where(
-                        Contabil.valor >= float(self.filtro_valor_min.replace(",", "."))
+                        Nota.valor_total >= float(self.filtro_valor_min.replace(",", "."))
                     )
                 except ValueError:
                     pass
             if self.filtro_valor_max:
                 try:
                     query = query.where(
-                        Contabil.valor <= float(self.filtro_valor_max.replace(",", "."))
+                        Nota.valor_total <= float(self.filtro_valor_max.replace(",", "."))
                     )
                 except ValueError:
                     pass
-            query = query.order_by(Contabil.data.desc())
+            query = query.order_by(Nota.data.desc())
             rows = session.exec(query).all()
 
-            c_ids = [r.id_contabil for r in rows if r.id_contabil]
+            c_ids = [r.id_nota for r in rows if r.id_nota]
             parcelas_map: dict = {}
             if c_ids:
                 for p in session.exec(
-                    select(Parcela).where(Parcela.id_contabil.in_(c_ids))
+                    select(Parcela).where(Parcela.id_nota.in_(c_ids))
                 ).all():
-                    parcelas_map.setdefault(p.id_contabil, []).append(p)
+                    parcelas_map.setdefault(p.id_nota, []).append(p)
 
             self.records = [
                 ContabilRecord(
-                    id=r.id_contabil or 0,
+                    id=r.id_nota or 0,
                     data=r.data,
                     num_nota=r.num_nota,
                     fornecedor=r.fornecedor,
-                    valor=r.valor,
-                    classificacao_1=r.classificacao_1,
-                    classificacao_2=r.classificacao_2,
-                    classificacao_3=r.classificacao_3,
-                    classificacao_4=r.classificacao_4,
+                    valor=r.valor_total,
+                    classificacao_1="",
+                    classificacao_2="",
+                    classificacao_3="",
+                    classificacao_4="",
                     responsavel=r.responsavel,
                     reembolsado=r.reembolsado,
                     quitado=r.quitado,
-                    status=_compute_status(parcelas_map.get(r.id_contabil, []), hoje_str),
+                    status=_compute_status(parcelas_map.get(r.id_nota, []), hoje_str),
                     observacao=r.observacao,
                     forma_pagamento=r.forma_pagamento,
                     tipo_pagamento=r.tipo_pagamento,
@@ -237,20 +241,20 @@ class ContabilState(AuthState):
                 for r in rows
             ]
 
-    def _recalculate_quitado(self, contabil_id: int, session):
-        c = session.get(Contabil, contabil_id)
+    def _recalculate_quitado(self, nota_id: int, session):
+        c = session.get(Nota, nota_id)
         if not c:
             return
         parcelas = session.exec(
-            select(Parcela).where(Parcela.id_contabil == contabil_id)
+            select(Parcela).where(Parcela.id_nota == nota_id)
         ).all()
         c.quitado = bool(parcelas) and all(p.id_financeiro is not None for p in parcelas)
         session.add(c)
 
-    def _build_parcelas(self, contabil_id: int, valor: float) -> list:
+    def _build_parcelas(self, nota_id: int, valor: float) -> list:
         if self.f_tipo_pagamento == "à vista":
             return [Parcela(
-                id_contabil=contabil_id,
+                id_nota=nota_id,
                 num_parcela=1,
                 total_parcelas=1,
                 data_vencimento=self.f_data,
@@ -258,7 +262,7 @@ class ContabilState(AuthState):
             )]
         elif self.f_tipo_pagamento == "à prazo":
             return [Parcela(
-                id_contabil=contabil_id,
+                id_nota=nota_id,
                 num_parcela=1,
                 total_parcelas=1,
                 data_vencimento=self.f_data_vencimento or self.f_data,
@@ -273,7 +277,7 @@ class ContabilState(AuthState):
                 base = datetime.date.fromisoformat(self.f_data)
             return [
                 Parcela(
-                    id_contabil=contabil_id,
+                    id_nota=nota_id,
                     num_parcela=i + 1,
                     total_parcelas=n,
                     data_vencimento=_add_months(base, i).isoformat(),
@@ -343,7 +347,7 @@ class ContabilState(AuthState):
         with rx.session() as session:
             parcelas = session.exec(
                 select(Parcela)
-                .where(Parcela.id_contabil == rec.id)
+                .where(Parcela.id_nota == rec.id)
                 .order_by(Parcela.num_parcela)
             ).all()
             self.editing_parcelas = [
@@ -400,48 +404,40 @@ class ContabilState(AuthState):
 
         with rx.session() as session:
             if self.editing_id:
-                rec = session.get(Contabil, self.editing_id)
+                rec = session.get(Nota, self.editing_id)
                 if rec:
                     rec.data = self.f_data
                     rec.num_nota = self.f_num_nota
                     rec.fornecedor = self.f_fornecedor
-                    rec.valor = valor
+                    rec.valor_total = valor
                     rec.observacao = self.f_observacao
                     rec.forma_pagamento = self.f_forma_pagamento
                     rec.responsavel = self.f_responsavel
                     rec.reembolsado = self.f_reembolsado
-                    rec.classificacao_1 = self.f_classificacao_1
-                    rec.classificacao_2 = self.f_classificacao_2
-                    rec.classificacao_3 = self.f_classificacao_3
-                    rec.classificacao_4 = self.f_classificacao_4
                     rec.tipo_pagamento = self.f_tipo_pagamento
                     session.add(rec)
                     session.commit()
                     self._recalculate_quitado(self.editing_id, session)
                     session.commit()
             else:
-                rec = Contabil(
+                rec = Nota(
                     data=self.f_data,
                     num_nota=self.f_num_nota,
                     fornecedor=self.f_fornecedor,
-                    valor=valor,
+                    valor_total=valor,
                     observacao=self.f_observacao,
                     forma_pagamento=self.f_forma_pagamento,
                     tipo_pagamento=self.f_tipo_pagamento,
                     responsavel=self.f_responsavel,
                     reembolsado=self.f_reembolsado,
-                    classificacao_1=self.f_classificacao_1,
-                    classificacao_2=self.f_classificacao_2,
-                    classificacao_3=self.f_classificacao_3,
-                    classificacao_4=self.f_classificacao_4,
                     ids_parcela=[],
                 )
                 session.add(rec)
                 session.commit()
                 session.refresh(rec)
-                contabil_id = rec.id_contabil or 0
+                nota_id = rec.id_nota or 0
 
-                parcelas = self._build_parcelas(contabil_id, valor)
+                parcelas = self._build_parcelas(nota_id, valor)
                 for p in parcelas:
                     session.add(p)
                 session.commit()
@@ -451,7 +447,7 @@ class ContabilState(AuthState):
                 rec.ids_parcela = [p.id_parcela for p in parcelas if p.id_parcela]
                 session.add(rec)
                 session.commit()
-                self._recalculate_quitado(contabil_id, session)
+                self._recalculate_quitado(nota_id, session)
                 session.commit()
 
         self.dialog_open = False
@@ -459,9 +455,9 @@ class ContabilState(AuthState):
 
     def delete(self, rec_id: int):
         with rx.session() as session:
-            for p in session.exec(select(Parcela).where(Parcela.id_contabil == rec_id)).all():
+            for p in session.exec(select(Parcela).where(Parcela.id_nota == rec_id)).all():
                 session.delete(p)
-            rec = session.get(Contabil, rec_id)
+            rec = session.get(Nota, rec_id)
             if rec:
                 session.delete(rec)
             session.commit()
@@ -561,29 +557,25 @@ class ContabilState(AuthState):
         data_nota = self.nota_h_data or datetime.date.today().isoformat()
 
         with rx.session() as session:
-            rec = Contabil(
+            rec = Nota(
                 data=data_nota,
                 num_nota=self.nota_h_num_nota,
                 fornecedor=self.nota_h_fornecedor,
-                valor=valor,
+                valor_total=valor,
                 observacao=self.nota_h_observacao,
                 forma_pagamento=self.nota_h_forma_pagamento,
                 tipo_pagamento="à vista",
                 responsavel="",
                 reembolsado=False,
-                classificacao_1="",
-                classificacao_2="",
-                classificacao_3="",
-                classificacao_4="",
                 ids_parcela=[],
             )
             session.add(rec)
             session.commit()
             session.refresh(rec)
-            contabil_id = rec.id_contabil or 0
+            nota_id = rec.id_nota or 0
 
             parcela = Parcela(
-                id_contabil=contabil_id,
+                id_nota=nota_id,
                 num_parcela=1,
                 total_parcelas=1,
                 data_vencimento=data_nota,
@@ -598,7 +590,7 @@ class ContabilState(AuthState):
             for item in self.nota_import_items:
                 if item.selecionado and item.produto.strip():
                     session.add(ItemNota(
-                        id_contabil=contabil_id,
+                        id_nota=nota_id,
                         data=data_nota,
                         num_nota=self.nota_h_num_nota,
                         produto=item.produto,
@@ -643,7 +635,7 @@ def _status_badge(status: rx.Var) -> rx.Component:
         status,
         ("quitado", rx.badge("Quitado", color_scheme="green", variant="soft")),
         ("vencido", rx.badge("Vencido!", color_scheme="red", variant="soft")),
-        rx.badge("Pendente", color_scheme="amber", variant="soft"),
+        rx.badge("Em dia", color_scheme="amber", variant="soft"),
     )
 
 
@@ -670,7 +662,7 @@ def _parcela_row(p: ParcelaRecord) -> rx.Component:
             rx.cond(
                 p.vencido,
                 rx.badge("Vencido", color_scheme="red", size="1", variant="soft"),
-                rx.badge("Pendente", color_scheme="amber", size="1", variant="soft"),
+                rx.badge("Em dia", color_scheme="amber", size="1", variant="soft"),
             ),
         ),
         spacing="2",
@@ -899,20 +891,46 @@ def _contabil_form() -> rx.Component:
 
 
 def _table_row(rec: ContabilRecord) -> rx.Component:
+    _hidden = rx.cond(ContabilState.show_all, "table-cell", "none")
     return rx.table.row(
-        rx.table.cell(rec.data, white_space="nowrap"),
-        rx.table.cell(rec.num_nota),
-        rx.table.cell(rec.fornecedor),
         rx.table.cell(
-            rx.text(rx.cond(rec.valor > 0, f"R$ {rec.valor:.2f}", "—"), size="2")
+            rx.text(rec.id.to_string(), size="1", color="#94a3b8"),
+            display=_hidden, white_space="nowrap",
+        ),
+        rx.table.cell(rec.data, white_space="nowrap"),
+        rx.table.cell(rec.num_nota, white_space="nowrap"),
+        rx.table.cell(rec.fornecedor, white_space="nowrap"),
+        rx.table.cell(
+            rx.text(rx.cond(rec.valor > 0, f"R$ {rec.valor:.2f}", "—"), size="2"),
+            white_space="nowrap",
         ),
         rx.table.cell(rec.classificacao_1, white_space="nowrap"),
         rx.table.cell(rec.classificacao_2, white_space="nowrap"),
         rx.table.cell(rec.classificacao_3, white_space="nowrap"),
         rx.table.cell(rec.classificacao_4, white_space="nowrap"),
-        rx.table.cell(_bool_badge(rec.reembolsado, "Sim", "Não")),
-        rx.table.cell(rx.badge(rec.tipo_pagamento, variant="outline", size="1")),
-        rx.table.cell(_status_badge(rec.status)),
+        rx.table.cell(_bool_badge(rec.reembolsado, "Sim", "Não"), white_space="nowrap"),
+        rx.table.cell(rx.badge(rec.tipo_pagamento, variant="outline", size="1"), white_space="nowrap"),
+        rx.table.cell(_status_badge(rec.status), white_space="nowrap"),
+        rx.table.cell(
+            rx.text(rec.responsavel, size="2", color="#475569"),
+            display=_hidden, white_space="nowrap",
+        ),
+        rx.table.cell(
+            _bool_badge(rec.quitado, "Sim", "Não"),
+            display=_hidden, white_space="nowrap",
+        ),
+        rx.table.cell(
+            rx.badge(rec.forma_pagamento, variant="outline", size="1"),
+            display=_hidden, white_space="nowrap",
+        ),
+        rx.table.cell(
+            rx.text(rec.observacao, size="1", color="#475569"),
+            display=_hidden, white_space="nowrap",
+        ),
+        rx.table.cell(
+            rx.text(rec.ids_parcela.to_string(), size="1", color="#475569"),
+            display=_hidden, white_space="nowrap",
+        ),
         rx.table.cell(
             rx.hstack(
                 rx.icon_button(
@@ -1361,10 +1379,28 @@ def contabil_page() -> rx.Component:
                 width="100%",
                 padding="1em 1.25em",
             ),
+            rx.hstack(
+                rx.spacer(),
+                rx.button(
+                    rx.cond(
+                        ContabilState.show_all,
+                        rx.icon("eye-off", size=14),
+                        rx.icon("eye", size=14),
+                    ),
+                    rx.cond(ContabilState.show_all, "Visão Resumida", "Visão Completa"),
+                    on_click=ContabilState.toggle_show_all,
+                    variant="soft", color_scheme="gray", size="2",
+                ),
+                width="100%",
+            ),
             rx.card(
                 rx.table.root(
                     rx.table.header(
                         rx.table.row(
+                            rx.table.column_header_cell(
+                                "ID", color="#334155",
+                                display=rx.cond(ContabilState.show_all, "table-cell", "none"),
+                            ),
                             rx.table.column_header_cell("Data", color="#334155"),
                             rx.table.column_header_cell("Nota", color="#334155"),
                             rx.table.column_header_cell("Fornecedor", color="#334155"),
@@ -1376,11 +1412,31 @@ def contabil_page() -> rx.Component:
                             rx.table.column_header_cell("Reemb.", color="#334155"),
                             rx.table.column_header_cell("Tipo Pgto.", color="#334155"),
                             rx.table.column_header_cell("Status", color="#334155"),
+                            rx.table.column_header_cell(
+                                "Responsável", color="#334155",
+                                display=rx.cond(ContabilState.show_all, "table-cell", "none"),
+                            ),
+                            rx.table.column_header_cell(
+                                "Quitado", color="#334155",
+                                display=rx.cond(ContabilState.show_all, "table-cell", "none"),
+                            ),
+                            rx.table.column_header_cell(
+                                "Forma Pgto.", color="#334155",
+                                display=rx.cond(ContabilState.show_all, "table-cell", "none"),
+                            ),
+                            rx.table.column_header_cell(
+                                "Observação", color="#334155",
+                                display=rx.cond(ContabilState.show_all, "table-cell", "none"),
+                            ),
+                            rx.table.column_header_cell(
+                                "IDs Parcela", color="#334155",
+                                display=rx.cond(ContabilState.show_all, "table-cell", "none"),
+                            ),
                             rx.table.column_header_cell(""),
                         )
                     ),
                     rx.table.body(rx.foreach(ContabilState.records, _table_row)),
-                    width="100%",
+                    min_width="100%",
                 ),
                 width="100%",
                 background="white",

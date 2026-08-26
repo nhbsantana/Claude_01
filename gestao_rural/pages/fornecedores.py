@@ -30,6 +30,7 @@ class FornecedoresState(AuthState):
     f_telefone: str = ""
     f_email: str = ""
     f_error: str = ""
+    show_all: bool = False
 
     def on_page_load(self):
         if not self.is_logged_in:
@@ -122,6 +123,9 @@ class FornecedoresState(AuthState):
     def set_f_telefone(self, v: str): self.f_telefone = v
     def set_f_email(self, v: str): self.f_email = v
 
+    def toggle_show_all(self):
+        self.show_all = not self.show_all
+
 
 def _form_field(label: str, component: rx.Component) -> rx.Component:
     return rx.box(
@@ -204,7 +208,12 @@ def _fornecedor_form() -> rx.Component:
 
 
 def _table_row(rec: FornecedorRecord) -> rx.Component:
+    _hidden = rx.cond(FornecedoresState.show_all, "table-cell", "none")
     return rx.table.row(
+        rx.table.cell(
+            rx.text(rec.id.to_string(), size="1", color="#94a3b8"),
+            display=_hidden,
+        ),
         rx.table.cell(rx.text(rec.nome, size="2", font_weight="500")),
         rx.table.cell(rx.text(rec.razao_social, size="2", color="#475569")),
         rx.table.cell(
@@ -216,6 +225,10 @@ def _table_row(rec: FornecedorRecord) -> rx.Component:
         ),
         rx.table.cell(rx.text(rec.telefone, size="2")),
         rx.table.cell(rx.text(rec.email, size="2")),
+        rx.table.cell(
+            rx.text(rec.endereco, size="2", color="#475569"),
+            display=_hidden,
+        ),
         rx.table.cell(
             rx.hstack(
                 rx.icon_button(
@@ -267,21 +280,39 @@ def fornecedores_page() -> rx.Component:
             rx.hstack(
                 rx.spacer(),
                 rx.button(
+                    rx.cond(
+                        FornecedoresState.show_all,
+                        rx.icon("eye-off", size=14),
+                        rx.icon("eye", size=14),
+                    ),
+                    rx.cond(FornecedoresState.show_all, "Visão Resumida", "Visão Completa"),
+                    on_click=FornecedoresState.toggle_show_all,
+                    variant="soft", color_scheme="gray", size="2",
+                ),
+                rx.button(
                     rx.icon("plus", size=16), "Novo Fornecedor",
                     on_click=FornecedoresState.open_new,
                     color_scheme="blue",
                 ),
-                width="100%", margin_bottom="0.5em",
+                width="100%", margin_bottom="0.5em", spacing="2",
             ),
             rx.card(
                 rx.table.root(
                     rx.table.header(
                         rx.table.row(
+                            rx.table.column_header_cell(
+                                "ID", color="#334155",
+                                display=rx.cond(FornecedoresState.show_all, "table-cell", "none"),
+                            ),
                             rx.table.column_header_cell("Nome", color="#334155"),
                             rx.table.column_header_cell("Razão Social", color="#334155"),
                             rx.table.column_header_cell("CNPJ / CPF", color="#334155"),
                             rx.table.column_header_cell("Telefone", color="#334155"),
                             rx.table.column_header_cell("E-mail", color="#334155"),
+                            rx.table.column_header_cell(
+                                "Endereço", color="#334155",
+                                display=rx.cond(FornecedoresState.show_all, "table-cell", "none"),
+                            ),
                             rx.table.column_header_cell(""),
                         )
                     ),

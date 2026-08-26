@@ -4,6 +4,7 @@ from pydantic import BaseModel
 import reflex as rx
 from gestao_rural.auth import AuthState
 from gestao_rural.models import ItemNota
+from gestao_rural.money_mask import format_money_mask, money_str_to_float, float_to_money_mask
 
 
 UNIDADES = ["un", "pc", "kg", "g", "t", "L", "mL", "saco", "cx", "m", "m²", "m³", "hora"]
@@ -38,17 +39,17 @@ class ItemNotaState(AuthState):
     f_num_nota: str = ""
     f_quantidade: str = "1"
     f_unidade: str = "un"
-    f_preco_unitario: str = "0"
+    f_preco_unitario: str = "0,00"
     f_observacao: str = ""
 
     @rx.var
     def f_valor_total_fmt(self) -> str:
         try:
             q = float(self.f_quantidade.replace(",", "."))
-            p = float(self.f_preco_unitario.replace(",", "."))
-            return f"R$ {q * p:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
         except ValueError:
-            return "R$ 0,00"
+            q = 0.0
+        p = money_str_to_float(self.f_preco_unitario)
+        return f"R$ {q * p:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
     @rx.var
     def total_itens_fmt(self) -> str:
@@ -66,7 +67,7 @@ class ItemNotaState(AuthState):
         self.f_produto = ""
         self.f_quantidade = "1"
         self.f_unidade = "un"
-        self.f_preco_unitario = "0"
+        self.f_preco_unitario = "0,00"
         self.f_observacao = ""
         self._load()
         self.dialog_open = True
@@ -75,7 +76,7 @@ class ItemNotaState(AuthState):
         with rx.session() as session:
             rows = session.exec(
                 select(ItemNota)
-                .where(ItemNota.id_contabil == self.nota_id)
+                .where(ItemNota.id_nota == self.nota_id)
                 .order_by(ItemNota.produto)
             ).all()
             self.itens = [
@@ -102,7 +103,7 @@ class ItemNotaState(AuthState):
         self.f_produto = ""
         self.f_quantidade = "1"
         self.f_unidade = "un"
-        self.f_preco_unitario = "0"
+        self.f_preco_unitario = "0,00"
         self.f_observacao = ""
         self.form_visible = True
 
@@ -114,7 +115,7 @@ class ItemNotaState(AuthState):
         self.f_num_nota = item.num_nota
         self.f_quantidade = str(item.quantidade)
         self.f_unidade = item.unidade
-        self.f_preco_unitario = str(item.preco_unitario)
+        self.f_preco_unitario = float_to_money_mask(item.preco_unitario)
         self.f_observacao = item.observacao
         self.form_visible = True
 
@@ -127,10 +128,10 @@ class ItemNotaState(AuthState):
             return
         try:
             qtd = float(self.f_quantidade.replace(",", "."))
-            preco = float(self.f_preco_unitario.replace(",", "."))
-            total = round(qtd * preco, 2)
         except ValueError:
             return
+        preco = money_str_to_float(self.f_preco_unitario)
+        total = round(qtd * preco, 2)
 
         with rx.session() as session:
             if self.editing_id:
@@ -148,7 +149,7 @@ class ItemNotaState(AuthState):
                     session.add(item)
             else:
                 session.add(ItemNota(
-                    id_contabil=self.nota_id,
+                    id_nota=self.nota_id,
                     produto=self.f_produto.strip(),
                     fornecedor=self.f_fornecedor,
                     data=self.f_data,
@@ -179,7 +180,7 @@ class ItemNotaState(AuthState):
     def set_f_num_nota(self, v: str): self.f_num_nota = v
     def set_f_quantidade(self, v: str): self.f_quantidade = v
     def set_f_unidade(self, v: str): self.f_unidade = v
-    def set_f_preco_unitario(self, v: str): self.f_preco_unitario = v
+    def set_f_preco_unitario(self, v: str): self.f_preco_unitario = format_money_mask(v)
     def set_f_observacao(self, v: str): self.f_observacao = v
 
 

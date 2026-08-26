@@ -10,6 +10,7 @@ from gestao_rural.pages.financeiro import financeiro_page, FinanceiroState
 from gestao_rural.pages.configuracoes import configuracoes_page, ConfigState
 from gestao_rural.pages.usuarios import usuarios_page, UsuariosState
 from gestao_rural.pages.fornecedores import fornecedores_page, FornecedoresState
+from gestao_rural.pages.contas import contas_page, ContasState
 
 init_db()
 
@@ -45,5 +46,10 @@ app.add_page(
     fornecedores_page,
     route="/fornecedores",
     on_load=FornecedoresState.on_page_load,
+)
+app.add_page(
+    contas_page,
+    route="/contas",
+    on_load=ContasState.on_page_load,
 )
 app.add_page(login_page, route="/")

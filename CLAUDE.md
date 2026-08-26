@@ -61,6 +61,11 @@ O campo `quitado` na tabela Contábil deve ser atualizado via lógica de backend
 - Prioridade: baixo custo, com nível razoável de segurança e disponibilidade.
 - Credenciais sensíveis (ex: `ADMIN_PASSWORD`, string de conexão do PostgreSQL) gerenciadas exclusivamente via variáveis de ambiente, nunca no código-fonte.
 
+### Banco de Dados (ambiente local e produção)
+- **Provedor atual:** [Neon](https://neon.tech) — PostgreSQL serverless, região `sa-east-1` (São Paulo).
+- A variável de ambiente `DATABASE_URL` aponta para o Neon mesmo em desenvolvimento local — não há banco SQLite local.
+- Migrações de esquema são feitas via SQL direto (ex: `ALTER TABLE`) executado contra o Neon, pois o Reflex não gerencia renomeações de coluna automaticamente.
+
 ## Comportamento do Claude Code
 - **Reflex Patterns:** Utilizar `rx.State` para gerenciar a lógica de atualização dos campos calculados (`quitado`).
 - **UI:** Seguir estritamente o design do template *Business Analytics Dashboard*.

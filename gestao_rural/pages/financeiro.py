@@ -7,9 +7,10 @@ from sqlmodel import select
 import reflex as rx
 
 from gestao_rural.auth import AuthState
-from gestao_rural.models import Nota, Financeiro, Parcela
+from gestao_rural.models import Nota, Financeiro, Parcela, Conta
 from gestao_rural.components.layout import page_layout
 from gestao_rural.extrato_parser import TransacaoImport, parse_extrato_caixa
+from gestao_rural.money_mask import format_money_mask, money_str_to_float, float_to_money_mask
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -33,6 +34,8 @@ class FinanceiroRecord(BaseModel):
     data: str = ""
     banco_origem: str = ""
     conta: str = ""
+    conta_nome: str = ""
+    id_conta: int = 0
     valor_extrato: float = 0.0
     valor_sitio: float = 0.0
     observacao: str = ""
@@ -46,30 +49,49 @@ class ParcelaOption(BaseModel):
     label: str = ""
 
 
+class ContaOpcao(BaseModel):
+    id: int = 0
+    nome: str = ""
+    banco: str = ""
+    numero_conta: str = ""
+
+
 # ── State ──────────────────────────────────────────────────────────────────────
 
 class FinanceiroState(AuthState):
     records: List[FinanceiroRecord] = []
     parcela_options: List[ParcelaOption] = []
+    todas_contas: List[ContaOpcao] = []
 
     dialog_open: bool = False
     editing_id: int = 0
 
     f_data: str = ""
-    f_banco_origem: str = ""
-    f_conta: str = ""
-    f_valor_extrato: str = "0"
-    f_valor_sitio: str = "0"
+    f_id_conta: int = 0
+    f_conta_display: str = ""
+    f_valor_extrato: str = "0,00"
+    f_valor_sitio: str = "0,00"
     f_observacao: str = ""
     f_modalidade: str = ""
     f_recebedor: str = ""
     f_ids_parcela: List[int] = []
+
+    # Dialog inline de nova conta (dentro do form do pagamento)
+    f_new_conta_open: bool = False
+    nc_nome: str = ""
+    nc_banco: str = ""
+    nc_agencia: str = ""
+    nc_numero_conta: str = ""
+    nc_observacao: str = ""
+    nc_error: str = ""
 
     filtro_data_inicio: str = ""
     filtro_data_fim: str = ""
     filtro_recebedor: str = ""
     filtro_valor_min: str = ""
     filtro_valor_max: str = ""
+    filtro_id_conta: int = 0
+    filtro_conta_display: str = ""
 
     total_geral: float = 0.0
     total_mes: float = 0.0
@@ -83,6 +105,15 @@ class FinanceiroState(AuthState):
 
     fin_sort_col: str = "data"
     fin_sort_asc: bool = False
+    show_all: bool = False
+
+    @rx.var
+    def conta_display_opcoes(self) -> List[str]:
+        return [f"{c.nome} — {c.banco} — {c.numero_conta}" for c in self.todas_contas]
+
+    @rx.var
+    def conta_filtro_opcoes(self) -> List[str]:
+        return ["Todas as contas", *self.conta_display_opcoes]
 
     @rx.var
     def total_geral_fmt(self) -> str:
@@ -99,8 +130,17 @@ class FinanceiroState(AuthState):
     def on_page_load(self):
         if not self.is_logged_in:
             return rx.redirect("/login")
+        self._load_contas()
         self._load_parcela_options()
         self._load_records()
+
+    def _load_contas(self):
+        with rx.session() as session:
+            rows = session.exec(select(Conta).order_by(Conta.nome)).all()
+            self.todas_contas = [
+                ContaOpcao(id=c.id_conta or 0, nome=c.nome, banco=c.banco, numero_conta=c.numero_conta)
+                for c in rows
+            ]
 
     def _load_parcela_options(self, also_include_ids: List[int] = None):
         also_include_ids = also_include_ids or []
@@ -161,28 +201,27 @@ class FinanceiroState(AuthState):
                 query = query.where(Financeiro.data <= self.filtro_data_fim)
             if self.filtro_recebedor:
                 query = query.where(Financeiro.recebedor.ilike(f"%{self.filtro_recebedor}%"))
+            if self.filtro_id_conta:
+                query = query.where(Financeiro.id_conta == self.filtro_id_conta)
             if self.filtro_valor_min:
-                try:
-                    query = query.where(
-                        Financeiro.valor_sitio >= float(self.filtro_valor_min.replace(",", "."))
-                    )
-                except ValueError:
-                    pass
+                query = query.where(
+                    Financeiro.valor_sitio >= money_str_to_float(self.filtro_valor_min)
+                )
             if self.filtro_valor_max:
-                try:
-                    query = query.where(
-                        Financeiro.valor_sitio <= float(self.filtro_valor_max.replace(",", "."))
-                    )
-                except ValueError:
-                    pass
+                query = query.where(
+                    Financeiro.valor_sitio <= money_str_to_float(self.filtro_valor_max)
+                )
             query = query.order_by(Financeiro.data.asc(), Financeiro.id_financeiro.asc())
             rows = session.exec(query).all()
+            nomes_conta = {c.id_conta: c.nome for c in session.exec(select(Conta)).all()}
             self.records = [
                 FinanceiroRecord(
                     id=r.id_financeiro or 0,
                     data=r.data,
                     banco_origem=r.banco_origem,
                     conta=r.conta,
+                    conta_nome=nomes_conta.get(r.id_conta, ""),
+                    id_conta=r.id_conta or 0,
                     valor_extrato=r.valor_extrato,
                     valor_sitio=r.valor_sitio,
                     observacao=r.observacao,
@@ -233,24 +272,30 @@ class FinanceiroState(AuthState):
     def open_new(self):
         self.editing_id = 0
         self.f_data = datetime.date.today().isoformat()
-        self.f_banco_origem = ""
-        self.f_conta = ""
-        self.f_valor_extrato = "0"
-        self.f_valor_sitio = "0"
+        self.f_id_conta = 0
+        self.f_conta_display = ""
+        self.f_valor_extrato = "0,00"
+        self.f_valor_sitio = "0,00"
         self.f_observacao = ""
         self.f_modalidade = ""
         self.f_recebedor = ""
         self.f_ids_parcela = []
+        self._load_contas()
         self._load_parcela_options()
         self.dialog_open = True
 
     def open_edit(self, rec: FinanceiroRecord):
         self.editing_id = rec.id
         self.f_data = rec.data
-        self.f_banco_origem = rec.banco_origem
-        self.f_conta = rec.conta
-        self.f_valor_extrato = str(rec.valor_extrato)
-        self.f_valor_sitio = str(rec.valor_sitio)
+        self.f_id_conta = rec.id_conta
+        self.f_conta_display = ""
+        self._load_contas()
+        for c in self.todas_contas:
+            if c.id == rec.id_conta:
+                self.f_conta_display = f"{c.nome} — {c.banco} — {c.numero_conta}"
+                break
+        self.f_valor_extrato = float_to_money_mask(rec.valor_extrato)
+        self.f_valor_sitio = float_to_money_mask(rec.valor_sitio)
         self.f_observacao = rec.observacao
         self.f_modalidade = rec.modalidade
         self.f_recebedor = rec.recebedor
@@ -265,19 +310,80 @@ class FinanceiroState(AuthState):
         self.dialog_open = v
 
     def set_f_data(self, v: str): self.f_data = v
-    def set_f_banco_origem(self, v: str): self.f_banco_origem = v
-    def set_f_conta(self, v: str): self.f_conta = v
-    def set_f_valor_extrato(self, v: str): self.f_valor_extrato = v
-    def set_f_valor_sitio(self, v: str): self.f_valor_sitio = v
+
+    def set_f_conta_display(self, v: str):
+        self.f_conta_display = v
+        for c in self.todas_contas:
+            if f"{c.nome} — {c.banco} — {c.numero_conta}" == v:
+                self.f_id_conta = c.id
+                return
+        self.f_id_conta = 0
+
+    def set_f_valor_extrato(self, v: str): self.f_valor_extrato = format_money_mask(v)
+    def set_f_valor_sitio(self, v: str): self.f_valor_sitio = format_money_mask(v)
     def set_f_observacao(self, v: str): self.f_observacao = v
     def set_f_modalidade(self, v: str): self.f_modalidade = v
     def set_f_recebedor(self, v: str): self.f_recebedor = v
 
+    def set_f_new_conta_open(self, v: bool):
+        self.f_new_conta_open = v
+
+    def open_new_conta_inline(self):
+        self.nc_nome = ""
+        self.nc_banco = ""
+        self.nc_agencia = ""
+        self.nc_numero_conta = ""
+        self.nc_observacao = ""
+        self.nc_error = ""
+        self.f_new_conta_open = True
+
+    def set_nc_nome(self, v: str): self.nc_nome = v
+    def set_nc_banco(self, v: str): self.nc_banco = v
+    def set_nc_agencia(self, v: str): self.nc_agencia = v
+    def set_nc_numero_conta(self, v: str): self.nc_numero_conta = v
+    def set_nc_observacao(self, v: str): self.nc_observacao = v
+
+    def save_new_conta_inline(self):
+        if not self.nc_nome.strip() or not self.nc_banco.strip():
+            self.nc_error = "Nome e Banco são obrigatórios."
+            return
+        with rx.session() as session:
+            c = Conta(
+                nome=self.nc_nome.strip(),
+                banco=self.nc_banco.strip(),
+                agencia=self.nc_agencia.strip(),
+                numero_conta=self.nc_numero_conta.strip(),
+                observacao=self.nc_observacao.strip(),
+            )
+            session.add(c)
+            session.commit()
+            session.refresh(c)
+            new_id = c.id_conta or 0
+        self._load_contas()
+        for c in self.todas_contas:
+            if c.id == new_id:
+                self.f_id_conta = c.id
+                self.f_conta_display = f"{c.nome} — {c.banco} — {c.numero_conta}"
+                break
+        self.f_new_conta_open = False
+        self.nc_error = ""
+
     def set_filtro_data_inicio(self, v: str): self.filtro_data_inicio = v
     def set_filtro_data_fim(self, v: str): self.filtro_data_fim = v
     def set_filtro_recebedor(self, v: str): self.filtro_recebedor = v
-    def set_filtro_valor_min(self, v: str): self.filtro_valor_min = v
-    def set_filtro_valor_max(self, v: str): self.filtro_valor_max = v
+    def set_filtro_valor_min(self, v: str): self.filtro_valor_min = format_money_mask(v) if v else ""
+    def set_filtro_valor_max(self, v: str): self.filtro_valor_max = format_money_mask(v) if v else ""
+
+    def set_filtro_conta_display(self, v: str):
+        self.filtro_conta_display = v
+        if v == "Todas as contas":
+            self.filtro_id_conta = 0
+            return
+        for c in self.todas_contas:
+            if f"{c.nome} — {c.banco} — {c.numero_conta}" == v:
+                self.filtro_id_conta = c.id
+                return
+        self.filtro_id_conta = 0
 
     def aplicar_filtros(self): self._load_records()
 
@@ -287,6 +393,8 @@ class FinanceiroState(AuthState):
         self.filtro_recebedor = ""
         self.filtro_valor_min = ""
         self.filtro_valor_max = ""
+        self.filtro_id_conta = 0
+        self.filtro_conta_display = ""
         self._load_records()
 
     def toggle_parcela(self, p_id: int):
@@ -304,6 +412,9 @@ class FinanceiroState(AuthState):
 
     def set_import_conta(self, v: str): self.import_conta = v
     def set_import_step(self, v: str): self.import_step = v
+
+    def toggle_show_all(self):
+        self.show_all = not self.show_all
 
     def set_fin_sort(self, col: str):
         if self.fin_sort_col == col:
@@ -379,19 +490,23 @@ class FinanceiroState(AuthState):
         self._load_records()
 
     def save(self):
-        try:
-            valor_extrato = float(self.f_valor_extrato.replace(",", "."))
-            valor_sitio = float(self.f_valor_sitio.replace(",", "."))
-        except ValueError:
+        if not self.f_id_conta:
             return
+        valor_extrato = money_str_to_float(self.f_valor_extrato)
+        valor_sitio = money_str_to_float(self.f_valor_sitio)
 
         with rx.session() as session:
+            conta = session.get(Conta, self.f_id_conta)
+            banco_origem = conta.banco if conta else ""
+            numero_conta = conta.numero_conta if conta else ""
+
             if self.editing_id:
                 rec = session.get(Financeiro, self.editing_id)
                 if rec:
                     rec.data = self.f_data
-                    rec.banco_origem = self.f_banco_origem
-                    rec.conta = self.f_conta
+                    rec.id_conta = self.f_id_conta
+                    rec.banco_origem = banco_origem
+                    rec.conta = numero_conta
                     rec.valor_extrato = valor_extrato
                     rec.valor_sitio = valor_sitio
                     rec.observacao = self.f_observacao
@@ -404,8 +519,9 @@ class FinanceiroState(AuthState):
             else:
                 rec = Financeiro(
                     data=self.f_data,
-                    banco_origem=self.f_banco_origem,
-                    conta=self.f_conta,
+                    id_conta=self.f_id_conta,
+                    banco_origem=banco_origem,
+                    conta=numero_conta,
                     valor_extrato=valor_extrato,
                     valor_sitio=valor_sitio,
                     observacao=self.f_observacao,
@@ -474,20 +590,91 @@ def _financeiro_form() -> rx.Component:
                 rx.input(type="date", value=FinanceiroState.f_data,
                          on_change=FinanceiroState.set_f_data, width="100%"),
             ),
-            _form_field(
-                "Banco de Origem",
-                rx.input(placeholder="Ex: Caixa, Bradesco", value=FinanceiroState.f_banco_origem,
-                         on_change=FinanceiroState.set_f_banco_origem, width="100%"),
-            ),
-            columns="2",
-            spacing="3",
-            width="100%",
-        ),
-        rx.grid(
-            _form_field(
-                "Conta",
-                rx.input(placeholder="Número da conta", value=FinanceiroState.f_conta,
-                         on_change=FinanceiroState.set_f_conta, width="100%"),
+            rx.box(
+                rx.text("Conta *", size="1", font_weight="500", color="#1e293b",
+                        margin_bottom="4px"),
+                rx.hstack(
+                    rx.cond(
+                        FinanceiroState.conta_display_opcoes.length() > 0,
+                        rx.select(
+                            FinanceiroState.conta_display_opcoes,
+                            value=FinanceiroState.f_conta_display,
+                            on_change=FinanceiroState.set_f_conta_display,
+                            placeholder="Selecionar conta...",
+                            width="100%",
+                        ),
+                        rx.input(
+                            placeholder="Nenhuma conta cadastrada",
+                            read_only=True, width="100%", color="#94a3b8",
+                        ),
+                    ),
+                    rx.button(
+                        rx.icon("plus", size=14), "Nova",
+                        on_click=FinanceiroState.open_new_conta_inline,
+                        variant="soft", color_scheme="green", size="2",
+                        flex_shrink="0",
+                    ),
+                    spacing="2", width="100%",
+                ),
+                rx.dialog.root(
+                    rx.dialog.content(
+                        rx.dialog.title("Nova Conta"),
+                        rx.cond(
+                            FinanceiroState.nc_error != "",
+                            rx.callout(FinanceiroState.nc_error, icon="triangle-alert",
+                                       color_scheme="red", variant="soft", width="100%",
+                                       margin_bottom="0.75em"),
+                            rx.box(),
+                        ),
+                        rx.grid(
+                            rx.box(
+                                rx.text("Nome *", size="1", color="#475569", margin_bottom="3px"),
+                                rx.input(value=FinanceiroState.nc_nome,
+                                         on_change=FinanceiroState.set_nc_nome,
+                                         placeholder="Apelido da conta", width="100%"),
+                                width="100%",
+                            ),
+                            rx.box(
+                                rx.text("Banco *", size="1", color="#475569", margin_bottom="3px"),
+                                rx.input(value=FinanceiroState.nc_banco,
+                                         on_change=FinanceiroState.set_nc_banco,
+                                         placeholder="Ex: Caixa, Bradesco", width="100%"),
+                                width="100%",
+                            ),
+                            columns="2", spacing="3", width="100%",
+                        ),
+                        rx.grid(
+                            rx.box(
+                                rx.text("Agência", size="1", color="#475569", margin_bottom="3px"),
+                                rx.input(value=FinanceiroState.nc_agencia,
+                                         on_change=FinanceiroState.set_nc_agencia,
+                                         placeholder="0000", width="100%"),
+                                width="100%",
+                            ),
+                            rx.box(
+                                rx.text("Número da Conta", size="1", color="#475569",
+                                        margin_bottom="3px"),
+                                rx.input(value=FinanceiroState.nc_numero_conta,
+                                         on_change=FinanceiroState.set_nc_numero_conta,
+                                         placeholder="00000-0", width="100%"),
+                                width="100%",
+                            ),
+                            columns="2", spacing="3", width="100%", margin_top="0.5em",
+                        ),
+                        rx.hstack(
+                            rx.spacer(),
+                            rx.button("Cancelar", variant="soft", color_scheme="gray",
+                                      on_click=FinanceiroState.set_f_new_conta_open(False)),
+                            rx.button("Salvar Conta", color_scheme="green",
+                                      on_click=FinanceiroState.save_new_conta_inline),
+                            spacing="2", margin_top="1em",
+                        ),
+                        max_width="520px",
+                    ),
+                    open=FinanceiroState.f_new_conta_open,
+                    on_open_change=FinanceiroState.set_f_new_conta_open,
+                ),
+                width="100%",
             ),
             columns="2",
             spacing="3",
@@ -496,12 +683,12 @@ def _financeiro_form() -> rx.Component:
         rx.grid(
             _form_field(
                 "Valor da Transação no Extrato (R$)",
-                rx.input(placeholder="0.00", value=FinanceiroState.f_valor_extrato,
+                rx.input(placeholder="0,00", value=FinanceiroState.f_valor_extrato,
                          on_change=FinanceiroState.set_f_valor_extrato, width="100%"),
             ),
             _form_field(
                 "Valor Conta Sítio (R$)",
-                rx.input(placeholder="0.00", value=FinanceiroState.f_valor_sitio,
+                rx.input(placeholder="0,00", value=FinanceiroState.f_valor_sitio,
                          on_change=FinanceiroState.set_f_valor_sitio, width="100%"),
             ),
             columns="2",
@@ -579,8 +766,14 @@ def _financeiro_form() -> rx.Component:
 
 
 def _table_row(rec: FinanceiroRecord) -> rx.Component:
+    _hidden = rx.cond(FinanceiroState.show_all, "table-cell", "none")
     return rx.table.row(
+        rx.table.cell(
+            rx.text(rec.id.to_string(), size="1", color="#94a3b8"),
+            display=_hidden,
+        ),
         rx.table.cell(rx.text(rec.data, size="2", white_space="nowrap")),
+        rx.table.cell(rx.text(rec.conta_nome, size="2", color="#475569")),
         rx.table.cell(rec.recebedor),
         rx.table.cell(rx.text(f"R$ {rec.valor_extrato:.2f}", size="2")),
         rx.table.cell(rx.text(f"R$ {rec.valor_sitio:.2f}", size="2", font_weight="500")),
@@ -588,6 +781,18 @@ def _table_row(rec: FinanceiroRecord) -> rx.Component:
         rx.table.cell(rec.observacao),
         rx.table.cell(
             rx.text(rec.ids_parcela.length().to_string() + " parcela(s)", size="1", color="#475569")
+        ),
+        rx.table.cell(
+            rx.text(rec.banco_origem, size="2", color="#475569"),
+            display=_hidden,
+        ),
+        rx.table.cell(
+            rx.text(rec.conta, size="2", color="#475569"),
+            display=_hidden,
+        ),
+        rx.table.cell(
+            rx.text(rec.ids_parcela.to_string(), size="1", color="#475569"),
+            display=_hidden,
         ),
         rx.table.cell(
             rx.hstack(
@@ -836,6 +1041,18 @@ def _filtros_panel() -> rx.Component:
                              on_change=FinanceiroState.set_filtro_valor_max, width="100%", size="2"),
                     width="100%",
                 ),
+                rx.box(
+                    rx.text("Conta", size="1", color="#475569", margin_bottom="3px"),
+                    rx.select(
+                        FinanceiroState.conta_filtro_opcoes,
+                        value=FinanceiroState.filtro_conta_display,
+                        on_change=FinanceiroState.set_filtro_conta_display,
+                        placeholder="Todas as contas",
+                        width="100%",
+                        size="2",
+                    ),
+                    width="100%",
+                ),
                 rx.hstack(
                     rx.button(rx.icon("search", size=14), "Filtrar",
                               on_click=FinanceiroState.aplicar_filtros,
@@ -848,7 +1065,7 @@ def _filtros_panel() -> rx.Component:
                     align_self="end",
                     padding_top="1.2em",
                 ),
-                columns="6",
+                columns="8",
                 spacing="3",
                 width="100%",
             ),
@@ -890,6 +1107,16 @@ def financeiro_page() -> rx.Component:
             ),
             rx.hstack(
                 rx.spacer(),
+                rx.button(
+                    rx.cond(
+                        FinanceiroState.show_all,
+                        rx.icon("eye-off", size=14),
+                        rx.icon("eye", size=14),
+                    ),
+                    rx.cond(FinanceiroState.show_all, "Visão Resumida", "Visão Completa"),
+                    on_click=FinanceiroState.toggle_show_all,
+                    variant="soft", color_scheme="gray", size="2",
+                ),
                 _import_dialog(),
                 rx.dialog.root(
                     rx.dialog.trigger(
@@ -924,13 +1151,30 @@ def financeiro_page() -> rx.Component:
                 rx.table.root(
                     rx.table.header(
                         rx.table.row(
+                            rx.table.column_header_cell(
+                                "ID", color="#334155",
+                                display=rx.cond(FinanceiroState.show_all, "table-cell", "none"),
+                            ),
                             _sort_th_fin("Data", "data"),
+                            rx.table.column_header_cell("Conta", color="#334155"),
                             _sort_th_fin("Recebedor", "recebedor"),
                             _sort_th_fin("Vl. Extrato", "valor_extrato"),
                             _sort_th_fin("Vl. Sítio", "valor_sitio"),
                             _sort_th_fin("Modalidade", "modalidade"),
                             rx.table.column_header_cell("Observação", color="#334155"),
                             rx.table.column_header_cell("Parcelas", color="#334155"),
+                            rx.table.column_header_cell(
+                                "Banco Origem", color="#334155",
+                                display=rx.cond(FinanceiroState.show_all, "table-cell", "none"),
+                            ),
+                            rx.table.column_header_cell(
+                                "Nº Conta", color="#334155",
+                                display=rx.cond(FinanceiroState.show_all, "table-cell", "none"),
+                            ),
+                            rx.table.column_header_cell(
+                                "IDs Parcela", color="#334155",
+                                display=rx.cond(FinanceiroState.show_all, "table-cell", "none"),
+                            ),
                             rx.table.column_header_cell(""),
                         )
                     ),

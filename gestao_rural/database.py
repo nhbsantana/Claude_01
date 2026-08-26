@@ -22,7 +22,7 @@ def _get_engine():
 
 def init_db() -> None:
     from gestao_rural.models import (  # noqa: F401
-        Nota, Financeiro, Parcela, ClassificacaoOpcoes, Usuario, ItemNota, Fornecedor,
+        Nota, Financeiro, Parcela, ClassificacaoOpcoes, Usuario, ItemNota, Fornecedor, Conta,
     )
     engine = _get_engine()
     SQLModel.metadata.create_all(engine)
