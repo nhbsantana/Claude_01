@@ -19,6 +19,8 @@ UNIDADES = ["un", "pc", "kg", "g", "t", "L", "mL", "saco", "cx", "m", "m²", "m�
 
 FORMAS_PAGAMENTO = ["Pix", "Dinheiro", "Cartão de Crédito", "Boleto", "Transferência"]
 
+CAMPOS_CLASSIFICACAO = ["natureza", "categoria", "aplicacao", "local_ativo"]
+
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -115,10 +117,10 @@ class ItemFormData(BaseModel):
     preco_unitario: str = "0,00"
     valor_total: float = 0.0
     observacao: str = ""
-    classificacao_1: str = ""
-    classificacao_2: str = ""
-    classificacao_3: str = ""
-    classificacao_4: str = ""
+    natureza: str = ""
+    categoria: str = ""
+    aplicacao: str = ""
+    local_ativo: str = ""
 
 
 class ItemNotaDisplayRecord(BaseModel):
@@ -132,10 +134,10 @@ class ItemNotaDisplayRecord(BaseModel):
     unidade: str = ""
     preco_unitario: float = 0.0
     valor_total: float = 0.0
-    classificacao_1: str = ""
-    classificacao_2: str = ""
-    classificacao_3: str = ""
-    classificacao_4: str = ""
+    natureza: str = ""
+    categoria: str = ""
+    aplicacao: str = ""
+    local_ativo: str = ""
     observacao: str = ""
 
 
@@ -147,10 +149,10 @@ class NotasState(AuthState):
     todos_itens: List[ItemNotaDisplayRecord] = []
 
     # Opções de classificação
-    opcoes_1: List[str] = []
-    opcoes_2: List[str] = []
-    opcoes_3: List[str] = []
-    opcoes_4: List[str] = []
+    opcoes_natureza: List[str] = []
+    opcoes_categoria: List[str] = []
+    opcoes_aplicacao: List[str] = []
+    opcoes_local_ativo: List[str] = []
 
     # KPIs
     total_geral: float = 0.0
@@ -182,10 +184,10 @@ class NotasState(AuthState):
     filtro_item_produto: str = ""
     filtro_item_valor_min: str = ""
     filtro_item_valor_max: str = ""
-    filtro_item_cl1: str = ""
-    filtro_item_cl2: str = ""
-    filtro_item_cl3: str = ""
-    filtro_item_cl4: str = ""
+    filtro_item_natureza: str = ""
+    filtro_item_categoria: str = ""
+    filtro_item_aplicacao: str = ""
+    filtro_item_local_ativo: str = ""
 
     # Dialog principal
     dialog_open: bool = False
@@ -209,10 +211,10 @@ class NotasState(AuthState):
     f_responsavel: str = ""
     f_intermediario: str = ""
     f_reembolsado: bool = False
-    f_classificacao_1: str = ""
-    f_classificacao_2: str = ""
-    f_classificacao_3: str = ""
-    f_classificacao_4: str = ""
+    f_natureza: str = ""
+    f_categoria: str = ""
+    f_aplicacao: str = ""
+    f_local_ativo: str = ""
     f_tipo_pagamento: str = "à vista"
     f_data_vencimento: str = ""
     f_num_parcelas: int = 2
@@ -242,10 +244,10 @@ class NotasState(AuthState):
     f_item_unidade: str = "un"
     f_item_preco_unitario: str = "0,00"
     f_item_observacao: str = ""
-    f_item_cl1: str = ""
-    f_item_cl2: str = ""
-    f_item_cl3: str = ""
-    f_item_cl4: str = ""
+    f_item_natureza: str = ""
+    f_item_categoria: str = ""
+    f_item_aplicacao: str = ""
+    f_item_local_ativo: str = ""
 
     # Importação de nota fiscal via IA
     nota_import_dialog_open: bool = False
@@ -285,20 +287,20 @@ class NotasState(AuthState):
     nota_h_data_vencimento: str = ""
     nota_h_num_parcelas: int = 2
     nota_h_data_primeira_parcela: str = ""
-    nota_h_classificacao_1: str = ""
-    nota_h_classificacao_2: str = ""
-    nota_h_classificacao_3: str = ""
-    nota_h_classificacao_4: str = ""
+    nota_h_natureza: str = ""
+    nota_h_categoria: str = ""
+    nota_h_aplicacao: str = ""
+    nota_h_local_ativo: str = ""
     nota_edit_idx: int = -1
     nota_edit_produto: str = ""
     nota_edit_quantidade: str = "1"
     nota_edit_unidade: str = "un"
     nota_edit_preco_unitario: str = "0,00"
     nota_edit_observacao: str = ""
-    nota_edit_cl1: str = ""
-    nota_edit_cl2: str = ""
-    nota_edit_cl3: str = ""
-    nota_edit_cl4: str = ""
+    nota_edit_natureza: str = ""
+    nota_edit_categoria: str = ""
+    nota_edit_aplicacao: str = ""
+    nota_edit_local_ativo: str = ""
 
     notas_sort_col: str = "data"
     notas_sort_asc: bool = False
@@ -394,13 +396,11 @@ class NotasState(AuthState):
 
     def _load_opcoes(self):
         with rx.session() as session:
-            for i in range(1, 5):
+            for campo in CAMPOS_CLASSIFICACAO:
                 opcoes = session.exec(
-                    select(ClassificacaoOpcoes).where(
-                        ClassificacaoOpcoes.campo == f"classificacao_{i}"
-                    )
+                    select(ClassificacaoOpcoes).where(ClassificacaoOpcoes.campo == campo)
                 ).all()
-                setattr(self, f"opcoes_{i}", [o.valor for o in opcoes])
+                setattr(self, f"opcoes_{campo}", [o.valor for o in opcoes])
 
     def _load_records(self):
         hoje = datetime.date.today()
@@ -515,14 +515,14 @@ class NotasState(AuthState):
                 query = query.where(
                     ItemNota.valor_total <= money_str_to_float(self.filtro_item_valor_max)
                 )
-            if self.filtro_item_cl1:
-                query = query.where(ItemNota.classificacao_1 == self.filtro_item_cl1)
-            if self.filtro_item_cl2:
-                query = query.where(ItemNota.classificacao_2 == self.filtro_item_cl2)
-            if self.filtro_item_cl3:
-                query = query.where(ItemNota.classificacao_3 == self.filtro_item_cl3)
-            if self.filtro_item_cl4:
-                query = query.where(ItemNota.classificacao_4 == self.filtro_item_cl4)
+            if self.filtro_item_natureza:
+                query = query.where(ItemNota.natureza == self.filtro_item_natureza)
+            if self.filtro_item_categoria:
+                query = query.where(ItemNota.categoria == self.filtro_item_categoria)
+            if self.filtro_item_aplicacao:
+                query = query.where(ItemNota.aplicacao == self.filtro_item_aplicacao)
+            if self.filtro_item_local_ativo:
+                query = query.where(ItemNota.local_ativo == self.filtro_item_local_ativo)
             query = query.order_by(ItemNota.data.desc(), ItemNota.id)
             rows = session.exec(query).all()
             self.todos_itens = [
@@ -537,10 +537,10 @@ class NotasState(AuthState):
                     unidade=r.unidade,
                     preco_unitario=r.preco_unitario,
                     valor_total=r.valor_total,
-                    classificacao_1=r.classificacao_1,
-                    classificacao_2=r.classificacao_2,
-                    classificacao_3=r.classificacao_3,
-                    classificacao_4=r.classificacao_4,
+                    natureza=r.natureza,
+                    categoria=r.categoria,
+                    aplicacao=r.aplicacao,
+                    local_ativo=r.local_ativo,
                     observacao=r.observacao,
                 )
                 for r in rows
@@ -654,10 +654,10 @@ class NotasState(AuthState):
     def set_filtro_item_produto(self, v: str): self.filtro_item_produto = v
     def set_filtro_item_valor_min(self, v: str): self.filtro_item_valor_min = format_money_mask(v) if v else ""
     def set_filtro_item_valor_max(self, v: str): self.filtro_item_valor_max = format_money_mask(v) if v else ""
-    def set_filtro_item_cl1(self, v: str): self.filtro_item_cl1 = v
-    def set_filtro_item_cl2(self, v: str): self.filtro_item_cl2 = v
-    def set_filtro_item_cl3(self, v: str): self.filtro_item_cl3 = v
-    def set_filtro_item_cl4(self, v: str): self.filtro_item_cl4 = v
+    def set_filtro_item_natureza(self, v: str): self.filtro_item_natureza = v
+    def set_filtro_item_categoria(self, v: str): self.filtro_item_categoria = v
+    def set_filtro_item_aplicacao(self, v: str): self.filtro_item_aplicacao = v
+    def set_filtro_item_local_ativo(self, v: str): self.filtro_item_local_ativo = v
 
     def aplicar_filtros_itens(self): self._load_todos_itens()
 
@@ -669,10 +669,10 @@ class NotasState(AuthState):
         self.filtro_item_produto = ""
         self.filtro_item_valor_min = ""
         self.filtro_item_valor_max = ""
-        self.filtro_item_cl1 = ""
-        self.filtro_item_cl2 = ""
-        self.filtro_item_cl3 = ""
-        self.filtro_item_cl4 = ""
+        self.filtro_item_natureza = ""
+        self.filtro_item_categoria = ""
+        self.filtro_item_aplicacao = ""
+        self.filtro_item_local_ativo = ""
         self._load_todos_itens()
 
     def download_notas_csv(self):
@@ -700,15 +700,15 @@ class NotasState(AuthState):
         writer.writerow([
             "ID", "ID Nota", "Nº Nota", "Data", "Fornecedor", "Produto",
             "Quantidade", "Unidade", "Preço Unitário", "Valor Total",
-            "Classificação 1", "Classificação 2", "Classificação 3",
-            "Classificação 4", "Observação",
+            "Natureza", "Categoria", "Aplicação",
+            "Local/Ativo", "Observação",
         ])
         for r in self.todos_itens:
             writer.writerow([
                 r.id, r.id_nota, r.num_nota, r.data, r.fornecedor, r.produto,
                 r.quantidade, r.unidade, r.preco_unitario, r.valor_total,
-                r.classificacao_1, r.classificacao_2, r.classificacao_3,
-                r.classificacao_4, r.observacao,
+                r.natureza, r.categoria, r.aplicacao,
+                r.local_ativo, r.observacao,
             ])
         return rx.download(data=buf.getvalue().encode("utf-8-sig"), filename="itens.csv")
 
@@ -726,10 +726,10 @@ class NotasState(AuthState):
         self.f_responsavel = ""
         self.f_intermediario = ""
         self.f_reembolsado = False
-        self.f_classificacao_1 = ""
-        self.f_classificacao_2 = ""
-        self.f_classificacao_3 = ""
-        self.f_classificacao_4 = ""
+        self.f_natureza = ""
+        self.f_categoria = ""
+        self.f_aplicacao = ""
+        self.f_local_ativo = ""
         self.f_tipo_pagamento = "à vista"
         self.f_data_vencimento = ""
         self.f_num_parcelas = 2
@@ -765,10 +765,10 @@ class NotasState(AuthState):
         self.f_responsavel = rec.responsavel
         self.f_intermediario = rec.intermediario
         self.f_reembolsado = rec.reembolsado
-        self.f_classificacao_1 = ""
-        self.f_classificacao_2 = ""
-        self.f_classificacao_3 = ""
-        self.f_classificacao_4 = ""
+        self.f_natureza = ""
+        self.f_categoria = ""
+        self.f_aplicacao = ""
+        self.f_local_ativo = ""
         self.f_tipo_pagamento = rec.tipo_pagamento
         self.f_data_vencimento = ""
         self.f_num_parcelas = 2
@@ -816,10 +816,10 @@ class NotasState(AuthState):
                     preco_unitario=float_to_money_mask(r.preco_unitario),
                     valor_total=r.valor_total,
                     observacao=r.observacao,
-                    classificacao_1=r.classificacao_1,
-                    classificacao_2=r.classificacao_2,
-                    classificacao_3=r.classificacao_3,
-                    classificacao_4=r.classificacao_4,
+                    natureza=r.natureza,
+                    categoria=r.categoria,
+                    aplicacao=r.aplicacao,
+                    local_ativo=r.local_ativo,
                 ))
             self.f_itens = local_items
             self.f_next_local_idx = len(itens) + 1
@@ -840,10 +840,10 @@ class NotasState(AuthState):
     def set_f_forma_pagamento(self, v: str): self.f_forma_pagamento = v
     def set_f_responsavel(self, v: str): self.f_responsavel = v
     def set_f_reembolsado(self, v: bool): self.f_reembolsado = v
-    def set_f_classificacao_1(self, v: str): self.f_classificacao_1 = v
-    def set_f_classificacao_2(self, v: str): self.f_classificacao_2 = v
-    def set_f_classificacao_3(self, v: str): self.f_classificacao_3 = v
-    def set_f_classificacao_4(self, v: str): self.f_classificacao_4 = v
+    def set_f_natureza(self, v: str): self.f_natureza = v
+    def set_f_categoria(self, v: str): self.f_categoria = v
+    def set_f_aplicacao(self, v: str): self.f_aplicacao = v
+    def set_f_local_ativo(self, v: str): self.f_local_ativo = v
     def set_f_tipo_pagamento(self, v: str):
         self.f_tipo_pagamento = v
         if v == "parcelado":
@@ -898,10 +898,10 @@ class NotasState(AuthState):
         self.f_item_unidade = "un"
         self.f_item_preco_unitario = "0,00"
         self.f_item_observacao = ""
-        self.f_item_cl1 = self.f_classificacao_1
-        self.f_item_cl2 = self.f_classificacao_2
-        self.f_item_cl3 = self.f_classificacao_3
-        self.f_item_cl4 = self.f_classificacao_4
+        self.f_item_natureza = self.f_natureza
+        self.f_item_categoria = self.f_categoria
+        self.f_item_aplicacao = self.f_aplicacao
+        self.f_item_local_ativo = self.f_local_ativo
         self.f_item_visible = True
 
     def edit_item(self, local_idx: int):
@@ -914,10 +914,10 @@ class NotasState(AuthState):
                 self.f_item_unidade = item.unidade
                 self.f_item_preco_unitario = item.preco_unitario
                 self.f_item_observacao = item.observacao
-                self.f_item_cl1 = item.classificacao_1 or self.f_classificacao_1
-                self.f_item_cl2 = item.classificacao_2 or self.f_classificacao_2
-                self.f_item_cl3 = item.classificacao_3 or self.f_classificacao_3
-                self.f_item_cl4 = item.classificacao_4 or self.f_classificacao_4
+                self.f_item_natureza = item.natureza or self.f_natureza
+                self.f_item_categoria = item.categoria or self.f_categoria
+                self.f_item_aplicacao = item.aplicacao or self.f_aplicacao
+                self.f_item_local_ativo = item.local_ativo or self.f_local_ativo
                 self.f_item_visible = True
                 break
 
@@ -945,10 +945,10 @@ class NotasState(AuthState):
                 preco_unitario=self.f_item_preco_unitario,
                 valor_total=total,
                 observacao=self.f_item_observacao,
-                classificacao_1=self.f_item_cl1,
-                classificacao_2=self.f_item_cl2,
-                classificacao_3=self.f_item_cl3,
-                classificacao_4=self.f_item_cl4,
+                natureza=self.f_item_natureza,
+                categoria=self.f_item_categoria,
+                aplicacao=self.f_item_aplicacao,
+                local_ativo=self.f_item_local_ativo,
             )
             self.f_itens = [*self.f_itens, novo]
             self.f_next_local_idx += 1
@@ -965,10 +965,10 @@ class NotasState(AuthState):
                         preco_unitario=self.f_item_preco_unitario,
                         valor_total=total,
                         observacao=self.f_item_observacao,
-                        classificacao_1=self.f_item_cl1,
-                        classificacao_2=self.f_item_cl2,
-                        classificacao_3=self.f_item_cl3,
-                        classificacao_4=self.f_item_cl4,
+                        natureza=self.f_item_natureza,
+                        categoria=self.f_item_categoria,
+                        aplicacao=self.f_item_aplicacao,
+                        local_ativo=self.f_item_local_ativo,
                     )
                     break
             self.f_itens = items
@@ -984,10 +984,10 @@ class NotasState(AuthState):
     def set_f_item_unidade(self, v: str): self.f_item_unidade = v
     def set_f_item_preco_unitario(self, v: str): self.f_item_preco_unitario = format_money_mask(v)
     def set_f_item_observacao(self, v: str): self.f_item_observacao = v
-    def set_f_item_cl1(self, v: str): self.f_item_cl1 = v
-    def set_f_item_cl2(self, v: str): self.f_item_cl2 = v
-    def set_f_item_cl3(self, v: str): self.f_item_cl3 = v
-    def set_f_item_cl4(self, v: str): self.f_item_cl4 = v
+    def set_f_item_natureza(self, v: str): self.f_item_natureza = v
+    def set_f_item_categoria(self, v: str): self.f_item_categoria = v
+    def set_f_item_aplicacao(self, v: str): self.f_item_aplicacao = v
+    def set_f_item_local_ativo(self, v: str): self.f_item_local_ativo = v
 
     # ── Salvar / Deletar ───────────────────────────────────────────────────────
 
@@ -1123,10 +1123,10 @@ class NotasState(AuthState):
             preco_unitario=preco,
             valor_total=fi.valor_total,
             observacao=fi.observacao,
-            classificacao_1=fi.classificacao_1 or self.f_classificacao_1,
-            classificacao_2=fi.classificacao_2 or self.f_classificacao_2,
-            classificacao_3=fi.classificacao_3 or self.f_classificacao_3,
-            classificacao_4=fi.classificacao_4 or self.f_classificacao_4,
+            natureza=fi.natureza or self.f_natureza,
+            categoria=fi.categoria or self.f_categoria,
+            aplicacao=fi.aplicacao or self.f_aplicacao,
+            local_ativo=fi.local_ativo or self.f_local_ativo,
         )
 
     def delete(self, nota_id: int):
@@ -1174,15 +1174,15 @@ class NotasState(AuthState):
         self.nota_h_data_vencimento = ""
         self.nota_h_num_parcelas = 2
         self.nota_h_data_primeira_parcela = ""
-        self.nota_h_classificacao_1 = ""
-        self.nota_h_classificacao_2 = ""
-        self.nota_h_classificacao_3 = ""
-        self.nota_h_classificacao_4 = ""
+        self.nota_h_natureza = ""
+        self.nota_h_categoria = ""
+        self.nota_h_aplicacao = ""
+        self.nota_h_local_ativo = ""
         self.nota_edit_idx = -1
-        self.nota_edit_cl1 = ""
-        self.nota_edit_cl2 = ""
-        self.nota_edit_cl3 = ""
-        self.nota_edit_cl4 = ""
+        self.nota_edit_natureza = ""
+        self.nota_edit_categoria = ""
+        self.nota_edit_aplicacao = ""
+        self.nota_edit_local_ativo = ""
         self.nota_import_cnpj = ""
         self.nota_import_razao_social = ""
         self.nota_import_endereco = ""
@@ -1345,10 +1345,10 @@ class NotasState(AuthState):
                 self.nota_edit_unidade = item.unidade
                 self.nota_edit_preco_unitario = float_to_money_mask(item.preco_unitario)
                 self.nota_edit_observacao = item.observacao
-                self.nota_edit_cl1 = item.classificacao_1 or self.nota_h_classificacao_1
-                self.nota_edit_cl2 = item.classificacao_2 or self.nota_h_classificacao_2
-                self.nota_edit_cl3 = item.classificacao_3 or self.nota_h_classificacao_3
-                self.nota_edit_cl4 = item.classificacao_4 or self.nota_h_classificacao_4
+                self.nota_edit_natureza = item.natureza or self.nota_h_natureza
+                self.nota_edit_categoria = item.categoria or self.nota_h_categoria
+                self.nota_edit_aplicacao = item.aplicacao or self.nota_h_aplicacao
+                self.nota_edit_local_ativo = item.local_ativo or self.nota_h_local_ativo
                 break
 
     def cancel_edit_nota_item(self):
@@ -1369,10 +1369,10 @@ class NotasState(AuthState):
                 item.preco_unitario = preco
                 item.valor_total = total
                 item.observacao = self.nota_edit_observacao
-                item.classificacao_1 = self.nota_edit_cl1
-                item.classificacao_2 = self.nota_edit_cl2
-                item.classificacao_3 = self.nota_edit_cl3
-                item.classificacao_4 = self.nota_edit_cl4
+                item.natureza = self.nota_edit_natureza
+                item.categoria = self.nota_edit_categoria
+                item.aplicacao = self.nota_edit_aplicacao
+                item.local_ativo = self.nota_edit_local_ativo
                 break
         self.nota_import_items = list(self.nota_import_items)
         self.nota_edit_idx = -1
@@ -1468,10 +1468,10 @@ class NotasState(AuthState):
                     preco_unitario=item.preco_unitario,
                     valor_total=item.valor_total,
                     observacao=item.observacao,
-                    classificacao_1=item.classificacao_1 or self.nota_h_classificacao_1,
-                    classificacao_2=item.classificacao_2 or self.nota_h_classificacao_2,
-                    classificacao_3=item.classificacao_3 or self.nota_h_classificacao_3,
-                    classificacao_4=item.classificacao_4 or self.nota_h_classificacao_4,
+                    natureza=item.natureza or self.nota_h_natureza,
+                    categoria=item.categoria or self.nota_h_categoria,
+                    aplicacao=item.aplicacao or self.nota_h_aplicacao,
+                    local_ativo=item.local_ativo or self.nota_h_local_ativo,
                 ))
             session.commit()
 
@@ -1584,10 +1584,10 @@ class NotasState(AuthState):
         self.f_data_vencimento = self.nota_h_data_vencimento
         self.f_num_parcelas = self.nota_h_num_parcelas
         self.f_data_primeira_parcela = self.nota_h_data_primeira_parcela
-        self.f_classificacao_1 = self.nota_h_classificacao_1
-        self.f_classificacao_2 = self.nota_h_classificacao_2
-        self.f_classificacao_3 = self.nota_h_classificacao_3
-        self.f_classificacao_4 = self.nota_h_classificacao_4
+        self.f_natureza = self.nota_h_natureza
+        self.f_categoria = self.nota_h_categoria
+        self.f_aplicacao = self.nota_h_aplicacao
+        self.f_local_ativo = self.nota_h_local_ativo
         self.f_responsavel = ""
         self.f_intermediario = ""
         self.f_reembolsado = False
@@ -1605,10 +1605,10 @@ class NotasState(AuthState):
                 preco_unitario=float_to_money_mask(item.preco_unitario),
                 valor_total=item.valor_total,
                 observacao=item.observacao,
-                classificacao_1=item.classificacao_1 or self.nota_h_classificacao_1,
-                classificacao_2=item.classificacao_2 or self.nota_h_classificacao_2,
-                classificacao_3=item.classificacao_3 or self.nota_h_classificacao_3,
-                classificacao_4=item.classificacao_4 or self.nota_h_classificacao_4,
+                natureza=item.natureza or self.nota_h_natureza,
+                categoria=item.categoria or self.nota_h_categoria,
+                aplicacao=item.aplicacao or self.nota_h_aplicacao,
+                local_ativo=item.local_ativo or self.nota_h_local_ativo,
             ))
 
         if not f_items:
@@ -1642,17 +1642,17 @@ class NotasState(AuthState):
     def set_nota_edit_unidade(self, v: str): self.nota_edit_unidade = v
     def set_nota_edit_preco_unitario(self, v: str): self.nota_edit_preco_unitario = format_money_mask(v)
     def set_nota_edit_observacao(self, v: str): self.nota_edit_observacao = v
-    def set_nota_edit_cl1(self, v: str): self.nota_edit_cl1 = v
-    def set_nota_edit_cl2(self, v: str): self.nota_edit_cl2 = v
-    def set_nota_edit_cl3(self, v: str): self.nota_edit_cl3 = v
-    def set_nota_edit_cl4(self, v: str): self.nota_edit_cl4 = v
+    def set_nota_edit_natureza(self, v: str): self.nota_edit_natureza = v
+    def set_nota_edit_categoria(self, v: str): self.nota_edit_categoria = v
+    def set_nota_edit_aplicacao(self, v: str): self.nota_edit_aplicacao = v
+    def set_nota_edit_local_ativo(self, v: str): self.nota_edit_local_ativo = v
     def set_nota_h_tipo_pagamento(self, v: str): self.nota_h_tipo_pagamento = v
     def set_nota_h_data_vencimento(self, v: str): self.nota_h_data_vencimento = v
     def set_nota_h_data_primeira_parcela(self, v: str): self.nota_h_data_primeira_parcela = v
-    def set_nota_h_classificacao_1(self, v: str): self.nota_h_classificacao_1 = v
-    def set_nota_h_classificacao_2(self, v: str): self.nota_h_classificacao_2 = v
-    def set_nota_h_classificacao_3(self, v: str): self.nota_h_classificacao_3 = v
-    def set_nota_h_classificacao_4(self, v: str): self.nota_h_classificacao_4 = v
+    def set_nota_h_natureza(self, v: str): self.nota_h_natureza = v
+    def set_nota_h_categoria(self, v: str): self.nota_h_categoria = v
+    def set_nota_h_aplicacao(self, v: str): self.nota_h_aplicacao = v
+    def set_nota_h_local_ativo(self, v: str): self.nota_h_local_ativo = v
 
     def set_nota_h_num_parcelas(self, v: str):
         try:
@@ -1862,38 +1862,38 @@ def _item_subform() -> rx.Component:
         ),
         rx.grid(
             _form_field(
-                "Classificação 1",
+                "Natureza",
                 rx.select(
-                    NotasState.opcoes_1,
-                    value=NotasState.f_item_cl1,
-                    on_change=NotasState.set_f_item_cl1,
+                    NotasState.opcoes_natureza,
+                    value=NotasState.f_item_natureza,
+                    on_change=NotasState.set_f_item_natureza,
                     placeholder="Selecionar...", width="100%", size="2",
                 ),
             ),
             _form_field(
-                "Classificação 2",
+                "Categoria",
                 rx.select(
-                    NotasState.opcoes_2,
-                    value=NotasState.f_item_cl2,
-                    on_change=NotasState.set_f_item_cl2,
+                    NotasState.opcoes_categoria,
+                    value=NotasState.f_item_categoria,
+                    on_change=NotasState.set_f_item_categoria,
                     placeholder="Selecionar...", width="100%", size="2",
                 ),
             ),
             _form_field(
-                "Classificação 3",
+                "Aplicação",
                 rx.select(
-                    NotasState.opcoes_3,
-                    value=NotasState.f_item_cl3,
-                    on_change=NotasState.set_f_item_cl3,
+                    NotasState.opcoes_aplicacao,
+                    value=NotasState.f_item_aplicacao,
+                    on_change=NotasState.set_f_item_aplicacao,
                     placeholder="Selecionar...", width="100%", size="2",
                 ),
             ),
             _form_field(
-                "Classificação 4",
+                "Local/Ativo",
                 rx.select(
-                    NotasState.opcoes_4,
-                    value=NotasState.f_item_cl4,
-                    on_change=NotasState.set_f_item_cl4,
+                    NotasState.opcoes_local_ativo,
+                    value=NotasState.f_item_local_ativo,
+                    on_change=NotasState.set_f_item_local_ativo,
                     placeholder="Selecionar...", width="100%", size="2",
                 ),
             ),
@@ -1945,7 +1945,7 @@ def _items_table_in_dialog() -> rx.Component:
                         rx.table.column_header_cell("Un", color="#334155"),
                         rx.table.column_header_cell("P. Unit.", color="#334155"),
                         rx.table.column_header_cell("Total", color="#334155"),
-                        rx.table.column_header_cell("Cl.1", color="#334155"),
+                        rx.table.column_header_cell("Natureza", color="#334155"),
                         rx.table.column_header_cell("", color="#334155"),
                     )
                 ),
@@ -1963,7 +1963,7 @@ def _items_table_in_dialog() -> rx.Component:
                                     size="1", font_weight="600",
                                 )
                             ),
-                            rx.table.cell(rx.text(item.classificacao_1, size="1", color="#64748b")),
+                            rx.table.cell(rx.text(item.natureza, size="1", color="#64748b")),
                             rx.table.cell(
                                 rx.hstack(
                                     rx.icon_button(
@@ -2119,34 +2119,34 @@ def _nota_form() -> rx.Component:
                 font_weight="600", color="#475569"),
         rx.grid(
             _form_field(
-                "Classificação 1",
+                "Natureza",
                 rx.select(
-                    NotasState.opcoes_1, value=NotasState.f_classificacao_1,
-                    on_change=NotasState.set_f_classificacao_1,
+                    NotasState.opcoes_natureza, value=NotasState.f_natureza,
+                    on_change=NotasState.set_f_natureza,
                     placeholder="Selecionar...", width="100%",
                 ),
             ),
             _form_field(
-                "Classificação 2",
+                "Categoria",
                 rx.select(
-                    NotasState.opcoes_2, value=NotasState.f_classificacao_2,
-                    on_change=NotasState.set_f_classificacao_2,
+                    NotasState.opcoes_categoria, value=NotasState.f_categoria,
+                    on_change=NotasState.set_f_categoria,
                     placeholder="Selecionar...", width="100%",
                 ),
             ),
             _form_field(
-                "Classificação 3",
+                "Aplicação",
                 rx.select(
-                    NotasState.opcoes_3, value=NotasState.f_classificacao_3,
-                    on_change=NotasState.set_f_classificacao_3,
+                    NotasState.opcoes_aplicacao, value=NotasState.f_aplicacao,
+                    on_change=NotasState.set_f_aplicacao,
                     placeholder="Selecionar...", width="100%",
                 ),
             ),
             _form_field(
-                "Classificação 4",
+                "Local/Ativo",
                 rx.select(
-                    NotasState.opcoes_4, value=NotasState.f_classificacao_4,
-                    on_change=NotasState.set_f_classificacao_4,
+                    NotasState.opcoes_local_ativo, value=NotasState.f_local_ativo,
+                    on_change=NotasState.set_f_local_ativo,
                     placeholder="Selecionar...", width="100%",
                 ),
             ),
@@ -2554,10 +2554,10 @@ def _item_table_row(item: ItemNotaDisplayRecord) -> rx.Component:
         rx.table.cell(
             rx.text("R$ " + item.valor_total.to_string(), size="1", font_weight="600")
         ),
-        rx.table.cell(rx.text(item.classificacao_1, size="1")),
-        rx.table.cell(rx.text(item.classificacao_2, size="1")),
-        rx.table.cell(rx.text(item.classificacao_3, size="1")),
-        rx.table.cell(rx.text(item.classificacao_4, size="1")),
+        rx.table.cell(rx.text(item.natureza, size="1")),
+        rx.table.cell(rx.text(item.categoria, size="1")),
+        rx.table.cell(rx.text(item.aplicacao, size="1")),
+        rx.table.cell(rx.text(item.local_ativo, size="1")),
         rx.table.cell(
             rx.text(item.observacao, size="1", color="#475569"),
             display=_hidden,
@@ -2602,10 +2602,10 @@ def _itens_tab() -> rx.Component:
                         rx.table.column_header_cell("Un", color="#334155"),
                         _sort_th_itens("P. Unit.", "preco_unitario"),
                         _sort_th_itens("Total", "valor_total"),
-                        rx.table.column_header_cell("Cl.1", color="#334155"),
-                        rx.table.column_header_cell("Cl.2", color="#334155"),
-                        rx.table.column_header_cell("Cl.3", color="#334155"),
-                        rx.table.column_header_cell("Cl.4", color="#334155"),
+                        rx.table.column_header_cell("Natureza", color="#334155"),
+                        rx.table.column_header_cell("Categoria", color="#334155"),
+                        rx.table.column_header_cell("Aplicação", color="#334155"),
+                        rx.table.column_header_cell("Local/Ativo", color="#334155"),
                         rx.table.column_header_cell(
                             "Observação", color="#334155",
                             display=rx.cond(NotasState.show_all_itens, "table-cell", "none"),
@@ -3065,41 +3065,41 @@ def _filtros_itens() -> rx.Component:
                     width="100%",
                 ),
                 rx.box(
-                    rx.text("Classificação 1", **_lbl),
+                    rx.text("Natureza", **_lbl),
                     rx.select(
-                        NotasState.opcoes_1,
-                        value=NotasState.filtro_item_cl1,
-                        on_change=NotasState.set_filtro_item_cl1,
+                        NotasState.opcoes_natureza,
+                        value=NotasState.filtro_item_natureza,
+                        on_change=NotasState.set_filtro_item_natureza,
                         width="100%", size="2", placeholder="Todas",
                     ),
                     width="100%",
                 ),
                 rx.box(
-                    rx.text("Classificação 2", **_lbl),
+                    rx.text("Categoria", **_lbl),
                     rx.select(
-                        NotasState.opcoes_2,
-                        value=NotasState.filtro_item_cl2,
-                        on_change=NotasState.set_filtro_item_cl2,
+                        NotasState.opcoes_categoria,
+                        value=NotasState.filtro_item_categoria,
+                        on_change=NotasState.set_filtro_item_categoria,
                         width="100%", size="2", placeholder="Todas",
                     ),
                     width="100%",
                 ),
                 rx.box(
-                    rx.text("Classificação 3", **_lbl),
+                    rx.text("Aplicação", **_lbl),
                     rx.select(
-                        NotasState.opcoes_3,
-                        value=NotasState.filtro_item_cl3,
-                        on_change=NotasState.set_filtro_item_cl3,
+                        NotasState.opcoes_aplicacao,
+                        value=NotasState.filtro_item_aplicacao,
+                        on_change=NotasState.set_filtro_item_aplicacao,
                         width="100%", size="2", placeholder="Todas",
                     ),
                     width="100%",
                 ),
                 rx.box(
-                    rx.text("Classificação 4", **_lbl),
+                    rx.text("Local/Ativo", **_lbl),
                     rx.select(
-                        NotasState.opcoes_4,
-                        value=NotasState.filtro_item_cl4,
-                        on_change=NotasState.set_filtro_item_cl4,
+                        NotasState.opcoes_local_ativo,
+                        value=NotasState.filtro_item_local_ativo,
+                        on_change=NotasState.set_filtro_item_local_ativo,
                         width="100%", size="2", placeholder="Todas",
                     ),
                     width="100%",

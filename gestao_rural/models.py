@@ -111,10 +111,10 @@ class ItemNota(SQLModel, table=True):
     preco_unitario: float = 0.0
     valor_total: float = 0.0
     observacao: str = ""
-    classificacao_1: str = ""
-    classificacao_2: str = ""
-    classificacao_3: str = ""
-    classificacao_4: str = ""
+    natureza: str = ""
+    categoria: str = ""
+    aplicacao: str = ""
+    local_ativo: str = ""
 
 
 class ClassificacaoOpcoes(SQLModel, table=True):

@@ -8,10 +8,10 @@ from gestao_rural.components.layout import page_layout
 
 
 CAMPOS_LABEL = {
-    "classificacao_1": "Classificação 1",
-    "classificacao_2": "Classificação 2",
-    "classificacao_3": "Classificação 3",
-    "classificacao_4": "Classificação 4",
+    "natureza": "Natureza",
+    "categoria": "Categoria",
+    "aplicacao": "Aplicação",
+    "local_ativo": "Local/Ativo",
 }
 
 
@@ -23,7 +23,7 @@ class OpcaoItem(BaseModel):
 
 class ConfigState(AuthState):
     opcoes: List[OpcaoItem] = []
-    campo_selecionado: str = "classificacao_1"
+    campo_selecionado: str = "natureza"
     novo_valor: str = ""
     error_msg: str = ""
 

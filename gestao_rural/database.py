@@ -8,10 +8,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 DEFAULT_CLASSIFICACOES = {
-    "classificacao_1": ["Material", "Mão-de-obra"],
-    "classificacao_2": ["Manutenção", "Administração", "Operação", "Investimento"],
-    "classificacao_3": ["Geral", "Segurança", "Irrigação", "Maquinário", "Defensivos", "Adubo"],
-    "classificacao_4": ["Lavoura_1", "Lavouras_23", "Lavouras_123", "Galpão", "Casa", "Sítio"],
+    "natureza": ["Material", "Mão-de-obra"],
+    "categoria": ["Manutenção", "Administração", "Operação", "Investimento"],
+    "aplicacao": ["Geral", "Segurança", "Irrigação", "Maquinário", "Defensivos", "Adubo"],
+    "local_ativo": ["Lavoura_1", "Lavouras_23", "Lavouras_123", "Galpão", "Casa", "Sítio"],
 }
 
 
