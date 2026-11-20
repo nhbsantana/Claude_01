@@ -23,7 +23,7 @@ build/
 .vscode/
 .idea/
 
-# Alembic (gerado localmente, não commitar)
+# Alembic (o projeto não usa; evita commitar se for gerado por engano)
 alembic/
 alembic.ini
 

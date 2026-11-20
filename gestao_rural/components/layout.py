@@ -36,15 +36,23 @@ def sidebar() -> rx.Component:
             # Navegação principal
             _nav_item("Dashboard", "/dashboard", "layout-dashboard"),
             _nav_item("Notas Fiscais", "/notas", "file-text"),
-            _nav_item("Financeiro", "/financeiro", "credit-card"),
-            _nav_item("Fornecedores", "/fornecedores", "building-2"),
-            _nav_item("Contas", "/contas", "landmark"),
+            _nav_item("Pagamentos", "/financeiro", "credit-card"),
+            _nav_item("Receitas", "/receitas", "banknote"),
+            _nav_item("Produção", "/producao", "wheat"),
             rx.spacer(),
             rx.separator(color="rgba(255,255,255,0.2)", width="100%"),
             # Área admin
             rx.cond(
                 AuthState.role == "admin",
                 rx.vstack(
+                    rx.text(
+                        "CONFIGURAÇÕES", size="1", font_weight="700",
+                        color="rgba(255,255,255,0.5)", letter_spacing="0.05em",
+                        padding="0.5em 0.75em 0.25em",
+                    ),
+                    _nav_item("Fornecedores", "/fornecedores", "building-2"),
+                    _nav_item("Contas", "/contas", "landmark"),
+                    _nav_item("Locais de Estoque", "/locais", "warehouse"),
                     _nav_item("Usuários", "/usuarios", "users"),
                     _nav_item("Configurações", "/configuracoes", "settings"),
                     spacing="1",
@@ -76,7 +84,7 @@ def sidebar() -> rx.Component:
             spacing="2",
             align="start",
             width="100%",
-            height="100vh",
+            height="100%",
         ),
         width="210px",
         min_width="210px",
@@ -85,6 +93,7 @@ def sidebar() -> rx.Component:
         position="sticky",
         top="0",
         height="100vh",
+        overflow_y="auto",
     )
 
 

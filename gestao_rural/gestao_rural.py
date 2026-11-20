@@ -4,13 +4,17 @@ from rxconfig import config  # noqa: F401
 from gestao_rural.database import init_db
 from gestao_rural.auth import AuthState
 from gestao_rural.pages.login import login_page
+from gestao_rural.pages.home import home_page, HomeState
 from gestao_rural.pages.dashboard import dashboard_page, DashboardState
 from gestao_rural.pages.notas import notas_page, NotasState
 from gestao_rural.pages.financeiro import financeiro_page, FinanceiroState
+from gestao_rural.pages.receitas import receitas_page, ReceitasState
+from gestao_rural.pages.producao import producao_page, ProducaoState
 from gestao_rural.pages.configuracoes import configuracoes_page, ConfigState
 from gestao_rural.pages.usuarios import usuarios_page, UsuariosState
 from gestao_rural.pages.fornecedores import fornecedores_page, FornecedoresState
 from gestao_rural.pages.contas import contas_page, ContasState
+from gestao_rural.pages.locais import locais_page, LocaisState
 
 init_db()
 
@@ -33,6 +37,16 @@ app.add_page(
     on_load=FinanceiroState.on_page_load,
 )
 app.add_page(
+    receitas_page,
+    route="/receitas",
+    on_load=ReceitasState.on_page_load,
+)
+app.add_page(
+    producao_page,
+    route="/producao",
+    on_load=ProducaoState.on_page_load,
+)
+app.add_page(
     configuracoes_page,
     route="/configuracoes",
     on_load=ConfigState.on_page_load,
@@ -52,4 +66,9 @@ app.add_page(
     route="/contas",
     on_load=ContasState.on_page_load,
 )
-app.add_page(login_page, route="/")
+app.add_page(
+    locais_page,
+    route="/locais",
+    on_load=LocaisState.on_page_load,
+)
+app.add_page(home_page, route="/", on_load=HomeState.on_page_load)

@@ -65,6 +65,7 @@ O campo `quitado` na tabela Contábil deve ser atualizado via lógica de backend
 - **Provedor atual:** [Neon](https://neon.tech) — PostgreSQL serverless, região `sa-east-1` (São Paulo).
 - A variável de ambiente `DATABASE_URL` aponta para o Neon mesmo em desenvolvimento local — não há banco SQLite local.
 - Migrações de esquema são feitas via SQL direto (ex: `ALTER TABLE`) executado contra o Neon, pois o Reflex não gerencia renomeações de coluna automaticamente.
+- O projeto **não usa Alembic**. Tabelas novas são criadas por `init_db()` no boot. O aviso do Reflex "Database is not initialized, run reflex db init first" é esperado e deve ser ignorado — **não rodar `reflex db init`** (ele recria `alembic/`, `alembic.ini` e grava a tabela `alembic_version` no Neon).
 
 ## Comportamento do Claude Code
 - **Reflex Patterns:** Utilizar `rx.State` para gerenciar a lógica de atualização dos campos calculados (`quitado`).

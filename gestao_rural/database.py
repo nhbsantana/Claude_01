@@ -12,17 +12,23 @@ DEFAULT_CLASSIFICACOES = {
     "categoria": ["Manutenção", "Administração", "Operação", "Investimento"],
     "aplicacao": ["Geral", "Segurança", "Irrigação", "Maquinário", "Defensivos", "Adubo"],
     "local_ativo": ["Lavoura_1", "Lavouras_23", "Lavouras_123", "Galpão", "Casa", "Sítio"],
+    "origem_receita": ["Venda da Produção", "Aporte", "Financiamento"],
+    "produto_producao": ["Boi", "Café arábica", "Café conilon (robusta)", "Milho", "Leite"],
+    "unidade_producao": ["Arroba", "Cabeça", "Saca", "Kg", "Litro", "Peça"],
 }
 
 
 def _get_engine():
-    db_url = os.environ.get("DATABASE_URL", "sqlite:///gestao_rural.db")
+    db_url = os.environ.get("DATABASE_URL")
+    if not db_url:
+        raise RuntimeError("Variável de ambiente DATABASE_URL não definida (string de conexão do Neon).")
     return create_engine(db_url)
 
 
 def init_db() -> None:
     from gestao_rural.models import (  # noqa: F401
-        Nota, Financeiro, Parcela, ClassificacaoOpcoes, Usuario, ItemNota, Fornecedor, Conta,
+        Nota, Financeiro, Parcela, ClassificacaoOpcoes, Usuario, ItemNota, Fornecedor, Conta, Receita,
+        Producao, Venda, LocalEstoque,
     )
     engine = _get_engine()
     SQLModel.metadata.create_all(engine)

@@ -16,7 +16,7 @@ from gestao_rural.money_mask import format_money_mask, money_str_to_float, float
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
 def _parse_ids(val) -> list:
-    """Garante que campos JSON do SQLite sejam sempre lista Python."""
+    """Garante que campos JSON sejam sempre lista Python."""
     if isinstance(val, list):
         return val
     if isinstance(val, str):
@@ -1188,5 +1188,5 @@ def financeiro_page() -> rx.Component:
             spacing="3",
             width="100%",
         ),
-        title="Financeiro",
+        title="Pagamentos",
     )

@@ -60,6 +60,85 @@ class Nota(SQLModel, table=True):
     ids_parcela: List[int] = Field(default_factory=list, sa_column=Column(JSON))
 
 
+class LocalEstoque(SQLModel, table=True):
+    __tablename__ = "local_estoque"
+
+    id_local: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    nome: str = ""
+    tipo: str = "Próprio"  # "Próprio" | "Terceiro"
+    empresa: str = ""
+    cnpj: str = ""
+    telefone: str = ""
+    email: str = ""
+    endereco: str = ""
+    contatos: str = ""  # texto livre: nomes e telefones de quem faz as movimentações
+    observacao: str = ""
+
+
+class Producao(SQLModel, table=True):
+    __tablename__ = "producao"
+
+    id_producao: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    data: str = ""
+    produto: str = ""
+    quantidade: float = 0.0
+    unidade: str = ""
+    id_local: Optional[int] = Field(default=None)
+    local_estoque: str = ""
+    nota_fiscal: str = ""
+    observacao: str = ""
+
+
+class Venda(SQLModel, table=True):
+    __tablename__ = "venda"
+
+    id_venda: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    data: str = ""
+    id_producao: Optional[int] = Field(default=None)  # legado: vendas antigas debitavam de uma produção
+    id_local: Optional[int] = Field(default=None)
+    local_estoque: str = ""
+    produto: str = ""
+    unidade: str = ""
+    quantidade: float = 0.0
+    cotacao: float = 0.0
+    valor_bruto: float = 0.0
+    frete: float = 0.0
+    impostos: float = 0.0
+    taxa_armazenagem: float = 0.0
+    valor_liquido: float = 0.0
+    conta_destino: str = ""
+    id_conta_destino: Optional[int] = Field(default=None)
+    id_receita: Optional[int] = Field(default=None)
+    nota_fiscal: str = ""
+    observacao: str = ""
+
+
+class Receita(SQLModel, table=True):
+    __tablename__ = "receita"
+
+    id_receita: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    data: str = ""
+    valor: float = 0.0
+    origem: str = ""
+    conta_destino: str = ""
+    id_conta_destino: Optional[int] = Field(default=None)
+    forma_recebimento: str = ""
+    responsavel: str = ""
+    observacao: str = ""
+
+
 class Financeiro(SQLModel, table=True):
     __tablename__ = "financeiro"
 
