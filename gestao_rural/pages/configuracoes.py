@@ -5,6 +5,7 @@ import reflex as rx
 from gestao_rural.auth import AuthState
 from gestao_rural.models import ClassificacaoOpcoes
 from gestao_rural.components.layout import page_layout
+from gestao_rural.components.confirmar import botao_excluir
 
 
 CAMPOS_LABEL = {
@@ -15,6 +16,7 @@ CAMPOS_LABEL = {
     "origem_receita": "Origem da Receita",
     "produto_producao": "Produto (Produção)",
     "unidade_producao": "Unidade (Produção)",
+    "metodo_irrigacao": "Método de Irrigação",
 }
 
 
@@ -79,11 +81,27 @@ class ConfigState(AuthState):
         self._load()
 
     def remover(self, opcao_id: int):
+        self.error_msg = ""
         with rx.session() as session:
             row = session.get(ClassificacaoOpcoes, opcao_id)
-            if row:
-                session.delete(row)
-                session.commit()
+            if not row:
+                return
+            # Cada lista precisa manter ao menos uma opção: os formulários dependem dela, e
+            # uma lista vazia receberia de volta os valores padrão na próxima reinicialização.
+            restantes = session.exec(
+                select(ClassificacaoOpcoes).where(
+                    ClassificacaoOpcoes.campo == row.campo,
+                    ClassificacaoOpcoes.id != opcao_id,
+                )
+            ).first()
+            if not restantes:
+                self.error_msg = (
+                    f'"{row.valor}" é a última opção de {_campo_label(row.campo)}. '
+                    "Adicione outra opção antes de removê-la."
+                )
+                return
+            session.delete(row)
+            session.commit()
         self._load()
 
 
@@ -160,12 +178,11 @@ def configuracoes_page() -> rx.Component:
                                     o.campo == campo,
                                     rx.hstack(
                                         rx.text(o.valor, size="2", color="#1e293b", flex="1"),
-                                        rx.icon_button(
-                                            rx.icon("x", size=12),
-                                            variant="ghost",
-                                            color_scheme="red",
-                                            size="1",
-                                            on_click=lambda: ConfigState.remover(o.id),
+                                        botao_excluir(
+                                            lambda: ConfigState.remover(o.id),
+                                            "Remover opção", o.valor,
+                                            aviso="Lançamentos já feitos com esta opção não são alterados.",
+                                            icon="x", icon_size=12, label_confirmar="Remover",
                                         ),
                                         width="100%",
                                         align="center",

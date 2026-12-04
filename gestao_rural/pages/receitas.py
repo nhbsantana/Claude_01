@@ -8,6 +8,7 @@ import reflex as rx
 from gestao_rural.auth import AuthState
 from gestao_rural.models import Receita, Conta, ClassificacaoOpcoes
 from gestao_rural.components.layout import page_layout
+from gestao_rural.components.confirmar import botao_excluir
 from gestao_rural.money_mask import format_money_mask, money_str_to_float, float_to_money_mask
 from gestao_rural.pages.notas import FORMAS_PAGAMENTO
 
@@ -545,11 +546,7 @@ def _table_row(rec: ReceitaRecord) -> rx.Component:
                     variant="ghost", color_scheme="blue", size="1",
                     on_click=lambda: ReceitasState.open_edit(rec),
                 ),
-                rx.icon_button(
-                    rx.icon("trash-2", size=14),
-                    variant="ghost", color_scheme="red", size="1",
-                    on_click=lambda: ReceitasState.delete(rec.id),
-                ),
+                botao_excluir(lambda: ReceitasState.delete(rec.id), "Excluir receita", rec.origem),
                 spacing="1",
             )
         ),

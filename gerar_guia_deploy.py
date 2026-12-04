@@ -484,6 +484,8 @@ pdf.code([
     'User=ubuntu',
     'WorkingDirectory=/home/ubuntu/gestao_rural',
     'EnvironmentFile=/etc/gestao_rural.env',
+    '# Limpa a pasta temporaria do Vite que pode sobrar de uma queda',
+    'ExecStartPre=/bin/rm -rf /home/ubuntu/gestao_rural/.web/node_modules/.vite-temp',
     'ExecStart=/home/ubuntu/gestao_rural/.venv/bin/reflex run --env prod --backend-host 127.0.0.1',
     'Restart=always',
     'RestartSec=5',
@@ -500,6 +502,12 @@ pdf.code([
 pdf.p(
     '--backend-host 127.0.0.1 faz a aplicacao escutar apenas localmente: o unico acesso '
     'externo e pelo nginx.'
+)
+pdf.p(
+    'ExecStartPre roda antes de cada inicio (inclusive os reinicios automaticos do '
+    'Restart=always) e remove a pasta temporaria do Vite. Se ela sobrar de uma execucao '
+    'interrompida, a compilacao do frontend pode falhar com "EEXIST ... .vite-temp". Assim o '
+    'servico se recupera sozinho, sem intervencao manual.'
 )
 
 # ── PARTE 6 ────────────────────────────────────────────────────────────────────
@@ -613,6 +621,7 @@ pdf.tabela(
         ['SSH: Connection timed out', 'VM sem IP publico ou regra da porta 22 removida'],
         ['Site nao abre pelo IP', 'Security List ou iptables sem a porta 80 (1.3 / 3.5)'],
         ['502 Bad Gateway', 'App ainda compilando ou caiu - ver journalctl'],
+        ['EEXIST ... .vite-temp', 'Conferir ExecStartPre no servico (Parte 5)'],
         ['Pagina abre mas nao responde', 'REFLEX_API_URL incorreta (passo 7.4)'],
         ['Erro DATABASE_URL nao definida', '/etc/gestao_rural.env ausente ou com erro'],
     ],

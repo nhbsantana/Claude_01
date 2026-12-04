@@ -9,6 +9,7 @@ import reflex as rx
 from gestao_rural.auth import AuthState
 from gestao_rural.models import Nota, Financeiro, Parcela, Conta
 from gestao_rural.components.layout import page_layout
+from gestao_rural.components.confirmar import botao_excluir
 from gestao_rural.extrato_parser import TransacaoImport, parse_extrato_caixa
 from gestao_rural.money_mask import format_money_mask, money_str_to_float, float_to_money_mask
 
@@ -803,13 +804,8 @@ def _table_row(rec: FinanceiroRecord) -> rx.Component:
                     size="1",
                     on_click=lambda: FinanceiroState.open_edit(rec),
                 ),
-                rx.icon_button(
-                    rx.icon("trash-2", size=14),
-                    variant="ghost",
-                    color_scheme="red",
-                    size="1",
-                    on_click=lambda: FinanceiroState.delete(rec.id),
-                ),
+                botao_excluir(lambda: FinanceiroState.delete(rec.id), "Excluir pagamento",
+                              rec.recebedor),
                 spacing="1",
             )
         ),

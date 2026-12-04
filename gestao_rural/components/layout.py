@@ -50,6 +50,8 @@ def sidebar() -> rx.Component:
                         color="rgba(255,255,255,0.5)", letter_spacing="0.05em",
                         padding="0.5em 0.75em 0.25em",
                     ),
+                    _nav_item("Lavouras", "/lavouras", "sprout"),
+                    _nav_item("Culturas e Safras", "/culturas", "calendar-range"),
                     _nav_item("Fornecedores", "/fornecedores", "building-2"),
                     _nav_item("Contas", "/contas", "landmark"),
                     _nav_item("Locais de Estoque", "/locais", "warehouse"),

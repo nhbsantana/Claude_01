@@ -15,6 +15,8 @@ from gestao_rural.pages.usuarios import usuarios_page, UsuariosState
 from gestao_rural.pages.fornecedores import fornecedores_page, FornecedoresState
 from gestao_rural.pages.contas import contas_page, ContasState
 from gestao_rural.pages.locais import locais_page, LocaisState
+from gestao_rural.pages.lavouras import lavouras_page, LavourasState
+from gestao_rural.pages.culturas import culturas_page, CulturasState
 
 init_db()
 
@@ -70,5 +72,15 @@ app.add_page(
     locais_page,
     route="/locais",
     on_load=LocaisState.on_page_load,
+)
+app.add_page(
+    lavouras_page,
+    route="/lavouras",
+    on_load=LavourasState.on_page_load,
+)
+app.add_page(
+    culturas_page,
+    route="/culturas",
+    on_load=CulturasState.on_page_load,
 )
 app.add_page(home_page, route="/", on_load=HomeState.on_page_load)

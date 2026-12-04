@@ -7,6 +7,7 @@ import reflex as rx
 from gestao_rural.auth import AuthState
 from gestao_rural.models import LocalEstoque, Producao, Venda
 from gestao_rural.components.layout import page_layout
+from gestao_rural.components.confirmar import botao_excluir
 
 TIPOS_LOCAL = ["Próprio", "Terceiro"]
 
@@ -271,11 +272,7 @@ def _table_row(rec: LocalRecord) -> rx.Component:
                     variant="ghost", color_scheme="blue", size="1",
                     on_click=lambda: LocaisState.open_edit(rec),
                 ),
-                rx.icon_button(
-                    rx.icon("trash-2", size=14),
-                    variant="ghost", color_scheme="red", size="1",
-                    on_click=lambda: LocaisState.delete(rec.id),
-                ),
+                botao_excluir(lambda: LocaisState.delete(rec.id), "Excluir local de estoque", rec.nome),
                 spacing="1",
             )
         ),

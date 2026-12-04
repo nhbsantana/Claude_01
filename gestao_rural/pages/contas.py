@@ -7,6 +7,7 @@ import reflex as rx
 from gestao_rural.auth import AuthState
 from gestao_rural.models import Conta
 from gestao_rural.components.layout import page_layout
+from gestao_rural.components.confirmar import botao_excluir
 
 
 class ContaRecord(BaseModel):
@@ -212,11 +213,7 @@ def _table_row(rec: ContaRecord) -> rx.Component:
                     variant="ghost", color_scheme="blue", size="1",
                     on_click=lambda: ContasState.open_edit(rec),
                 ),
-                rx.icon_button(
-                    rx.icon("trash-2", size=14),
-                    variant="ghost", color_scheme="red", size="1",
-                    on_click=lambda: ContasState.delete(rec.id),
-                ),
+                botao_excluir(lambda: ContasState.delete(rec.id), "Excluir conta", rec.nome),
                 spacing="1",
             )
         ),

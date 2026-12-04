@@ -6,6 +6,7 @@ from gestao_rural.auth import AuthState
 from gestao_rural.models import Usuario
 from gestao_rural.database import hash_password
 from gestao_rural.components.layout import page_layout
+from gestao_rural.components.confirmar import botao_excluir
 
 
 class UsuarioItem(BaseModel):
@@ -304,13 +305,10 @@ def _table_row(u: UsuarioItem) -> rx.Component:
                     on_click=lambda: UsuariosState.toggle_ativo(u.id),
                     disabled=u.username == "admin",
                 ),
-                rx.icon_button(
-                    rx.icon("trash-2", size=14),
-                    variant="ghost",
-                    color_scheme="red",
-                    size="1",
-                    title="Excluir",
-                    on_click=lambda: UsuariosState.excluir(u.id),
+                botao_excluir(
+                    lambda: UsuariosState.excluir(u.id),
+                    "Excluir usuário", u.username,
+                    aviso="Para apenas bloquear o acesso, prefira desativar o usuário.",
                     disabled=u.username == "admin",
                 ),
                 spacing="1",

@@ -12,6 +12,7 @@ from gestao_rural.auth import AuthState
 from gestao_rural.models import Nota, Parcela, ClassificacaoOpcoes, ItemNota, Financeiro, Fornecedor
 from gestao_rural.nota_parser import ItemNotaImport, parse_nota_fiscal
 from gestao_rural.components.layout import page_layout
+from gestao_rural.components.confirmar import botao_excluir
 from gestao_rural.money_mask import format_money_mask, money_str_to_float, float_to_money_mask
 
 
@@ -1971,10 +1972,11 @@ def _items_table_in_dialog() -> rx.Component:
                                         variant="ghost", color_scheme="blue", size="1",
                                         on_click=lambda: NotasState.edit_item(item.local_idx),
                                     ),
-                                    rx.icon_button(
-                                        rx.icon("trash-2", size=12),
-                                        variant="ghost", color_scheme="red", size="1",
-                                        on_click=lambda: NotasState.remove_item(item.local_idx),
+                                    botao_excluir(
+                                        lambda: NotasState.remove_item(item.local_idx),
+                                        "Remover item da nota", item.produto,
+                                        aviso="O item só é removido definitivamente ao salvar a nota.",
+                                        icon_size=12, label_confirmar="Remover",
                                     ),
                                     spacing="1",
                                 )

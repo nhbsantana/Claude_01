@@ -78,6 +78,53 @@ class LocalEstoque(SQLModel, table=True):
     observacao: str = ""
 
 
+class Cultura(SQLModel, table=True):
+    __tablename__ = "cultura"
+
+    id_cultura: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    nome: str = ""
+    safras_por_ano: int = 1
+    mes_inicio: int = 1  # mês (1-12) em que começa o ciclo da primeira safra do ano agrícola
+    unidade: str = ""  # unidade padrão de produção (opções de "unidade_producao")
+    observacao: str = ""
+
+
+class Safra(SQLModel, table=True):
+    __tablename__ = "safra"
+
+    id_safra: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    id_cultura: Optional[int] = Field(default=None)
+    cultura: str = ""  # nome da cultura (cópia para exibição; atualizado ao renomear)
+    nome: str = ""  # ex: "2026", "2025/26", "2026-2", "2025/26-1"
+    inicio: str = ""  # "AAAA-MM" (inclusive)
+    fim: str = ""  # "AAAA-MM" (inclusive)
+    observacao: str = ""
+
+
+class Lavoura(SQLModel, table=True):
+    __tablename__ = "lavoura"
+
+    id_lavoura: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    nome: str = ""
+    id_cultura: Optional[int] = Field(default=None)
+    cultura: str = ""  # nome da cultura (cópia para exibição; atualizado ao renomear)
+    area_ha: float = 0.0
+    num_plantas: int = 0
+    metodo_irrigacao: str = ""  # opções em ClassificacaoOpcoes, campo "metodo_irrigacao"
+    ano_plantio: str = ""
+    ativa: bool = True
+    observacao: str = ""
+
+
 class Producao(SQLModel, table=True):
     __tablename__ = "producao"
 

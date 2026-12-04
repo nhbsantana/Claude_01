@@ -15,7 +15,15 @@ DEFAULT_CLASSIFICACOES = {
     "origem_receita": ["Venda da Produção", "Aporte", "Financiamento"],
     "produto_producao": ["Boi", "Café arábica", "Café conilon (robusta)", "Milho", "Leite"],
     "unidade_producao": ["Arroba", "Cabeça", "Saca", "Kg", "Litro", "Peça"],
+    "metodo_irrigacao": ["Gotejamento", "Micro-spray", "Pivô", "Canhão"],
 }
+
+# Culturas criadas no primeiro boot: (nome, safras por ano, mês de início do ciclo, unidade)
+DEFAULT_CULTURAS = [
+    ("Café arábica", 1, 7, "Saca"),
+    ("Café conilon (robusta)", 1, 7, "Saca"),
+    ("Milho", 1, 9, "Saca"),
+]
 
 
 def _get_engine():
@@ -28,29 +36,43 @@ def _get_engine():
 def init_db() -> None:
     from gestao_rural.models import (  # noqa: F401
         Nota, Financeiro, Parcela, ClassificacaoOpcoes, Usuario, ItemNota, Fornecedor, Conta, Receita,
-        Producao, Venda, LocalEstoque,
+        Producao, Venda, LocalEstoque, Lavoura, Cultura, Safra,
     )
     engine = _get_engine()
     SQLModel.metadata.create_all(engine)
 
     with Session(engine) as session:
         _seed_classificacoes(session)
+        _seed_culturas(session)
         _create_admin(session)
         session.commit()
 
 
 def _seed_classificacoes(session: Session) -> None:
+    """Insere os valores padrão de cada lista apenas se ela ainda não tiver nenhum valor.
+
+    Assim, opções removidas pelo administrador não reaparecem a cada reinicialização,
+    e listas novas (campos adicionados ao DEFAULT_CLASSIFICACOES) ainda recebem seus padrões.
+    """
     from gestao_rural.models import ClassificacaoOpcoes
     for campo, valores in DEFAULT_CLASSIFICACOES.items():
+        ja_existe = session.exec(
+            select(ClassificacaoOpcoes).where(ClassificacaoOpcoes.campo == campo)
+        ).first()
+        if ja_existe:
+            continue
         for valor in valores:
-            exists = session.exec(
-                select(ClassificacaoOpcoes).where(
-                    ClassificacaoOpcoes.campo == campo,
-                    ClassificacaoOpcoes.valor == valor,
-                )
-            ).first()
-            if not exists:
-                session.add(ClassificacaoOpcoes(campo=campo, valor=valor))
+            session.add(ClassificacaoOpcoes(campo=campo, valor=valor))
+
+
+def _seed_culturas(session: Session) -> None:
+    """Cria as culturas padrão apenas se a tabela estiver vazia."""
+    from gestao_rural.models import Cultura
+    if session.exec(select(Cultura)).first():
+        return
+    for nome, safras_por_ano, mes_inicio, unidade in DEFAULT_CULTURAS:
+        session.add(Cultura(nome=nome, safras_por_ano=safras_por_ano,
+                            mes_inicio=mes_inicio, unidade=unidade))
 
 
 def _create_admin(session: Session) -> None:

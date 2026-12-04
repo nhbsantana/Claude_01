@@ -9,6 +9,7 @@ import reflex as rx
 from gestao_rural.auth import AuthState
 from gestao_rural.models import Producao, Venda, Conta, Receita, ClassificacaoOpcoes, LocalEstoque
 from gestao_rural.components.layout import page_layout
+from gestao_rural.components.confirmar import botao_excluir
 from gestao_rural.money_mask import format_money_mask, money_str_to_float, float_to_money_mask
 from gestao_rural.cotacoes import cotacao_para, FONTE_LABEL
 from gestao_rural.pages.dashboard import CHART_COLORS
@@ -1172,10 +1173,10 @@ def _movimento_row(rec: MovimentoRecord) -> rx.Component:
                     variant="ghost", color_scheme="blue", size="1",
                     on_click=ProducaoState.open_edit_movimento(rec.tipo, rec.id),
                 ),
-                rx.icon_button(
-                    rx.icon("trash-2", size=14),
-                    variant="ghost", color_scheme="red", size="1",
-                    on_click=ProducaoState.delete_movimento(rec.tipo, rec.id),
+                botao_excluir(
+                    ProducaoState.delete_movimento(rec.tipo, rec.id),
+                    "Excluir movimentação",
+                    rec.produto + " (" + rec.quantidade_fmt + " " + rec.unidade + ")",
                 ),
                 spacing="1",
             )
