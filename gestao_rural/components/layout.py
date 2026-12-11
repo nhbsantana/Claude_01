@@ -38,7 +38,10 @@ def sidebar() -> rx.Component:
             _nav_item("Notas Fiscais", "/notas", "file-text"),
             _nav_item("Pagamentos", "/financeiro", "credit-card"),
             _nav_item("Receitas", "/receitas", "banknote"),
+            _nav_item("Colheita", "/colheita", "tractor"),
             _nav_item("Produção", "/producao", "wheat"),
+            _nav_item("Estoque e Vendas", "/estoque", "warehouse"),
+            _nav_item("Produtividade", "/produtividade", "chart-column"),
             rx.spacer(),
             rx.separator(color="rgba(255,255,255,0.2)", width="100%"),
             # Área admin

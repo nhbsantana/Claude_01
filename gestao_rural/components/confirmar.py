@@ -67,3 +67,33 @@ def botao_excluir(
             max_width="440px",
         ),
     )
+
+
+def botao_aviso(
+    titulo: str,
+    mensagem: Union[rx.Var, str],
+    icon: str = "pencil",
+    color_scheme: str = "blue",
+    icon_size: int = 14,
+) -> rx.Component:
+    """Ícone que abre uma janela apenas informativa (botão "Entendi").
+
+    Usado no lugar de editar/excluir quando a alteração precisa ser feita em outra página.
+    """
+    return rx.alert_dialog.root(
+        rx.alert_dialog.trigger(
+            rx.icon_button(rx.icon(icon, size=icon_size), variant="ghost",
+                           color_scheme=color_scheme, size="1", title=titulo),
+        ),
+        rx.alert_dialog.content(
+            rx.alert_dialog.title(rx.hstack(rx.icon("info", size=18, color="#2563eb"),
+                                            rx.text(titulo), spacing="2", align="center")),
+            rx.alert_dialog.description(rx.text(mensagem, size="2")),
+            rx.hstack(
+                rx.spacer(),
+                rx.alert_dialog.action(rx.button("Entendi", color_scheme="blue")),
+                margin_top="1em",
+            ),
+            max_width="440px",
+        ),
+    )

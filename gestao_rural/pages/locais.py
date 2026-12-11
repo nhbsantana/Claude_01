@@ -5,11 +5,11 @@ from sqlmodel import select
 import reflex as rx
 
 from gestao_rural.auth import AuthState
-from gestao_rural.models import LocalEstoque, Producao, Venda
+from gestao_rural.models import LocalEstoque, Lote, Producao, Transferencia, Venda
 from gestao_rural.components.layout import page_layout
 from gestao_rural.components.confirmar import botao_excluir
 
-TIPOS_LOCAL = ["Próprio", "Terceiro"]
+TIPOS_LOCAL = ["Próprio", "Terceiro", "Secador"]  # Secador = estoque temporário pós-colheita
 
 
 class LocalRecord(BaseModel):
@@ -134,6 +134,15 @@ class LocaisState(AuthState):
                     for mov in session.exec(select(model).where(model.id_local == self.editing_id)).all():
                         mov.local_estoque = nome
                         session.add(mov)
+                for t in session.exec(select(Transferencia).where(Transferencia.id_origem == self.editing_id)).all():
+                    t.origem = nome
+                    session.add(t)
+                for t in session.exec(select(Transferencia).where(Transferencia.id_destino == self.editing_id)).all():
+                    t.destino = nome
+                    session.add(t)
+                for l in session.exec(select(Lote).where(Lote.id_secador == self.editing_id)).all():
+                    l.prestador = nome
+                    session.add(l)
             session.commit()
         self.f_error = ""
         self.dialog_open = False
@@ -144,10 +153,14 @@ class LocaisState(AuthState):
             em_uso = (
                 session.exec(select(Producao).where(Producao.id_local == rec_id)).first()
                 or session.exec(select(Venda).where(Venda.id_local == rec_id)).first()
+                or session.exec(select(Transferencia).where(
+                    (Transferencia.id_origem == rec_id) | (Transferencia.id_destino == rec_id))).first()
+                or session.exec(select(Lote).where(Lote.id_secador == rec_id)).first()
             )
             if em_uso:
                 self.page_error = (
-                    "Este local possui produções ou vendas vinculadas e não pode ser excluído."
+                    "Este local possui entradas, vendas, transferências ou lotes de colheita "
+                    "vinculados e não pode ser excluído."
                 )
                 return
             loc = session.get(LocalEstoque, rec_id)
@@ -255,7 +268,7 @@ def _table_row(rec: LocalRecord) -> rx.Component:
         rx.table.cell(rx.text(rec.nome, size="2", font_weight="500")),
         rx.table.cell(
             rx.badge(rec.tipo, variant="soft", size="1",
-                     color_scheme=rx.cond(rec.tipo == "Próprio", "green", "blue"))
+                     color_scheme=rx.match(rec.tipo, ("Próprio", "green"), ("Secador", "amber"), "blue"))
         ),
         rx.table.cell(rx.text(rec.empresa, size="2", color="#475569")),
         rx.table.cell(rx.text(rec.endereco, size="2", color="#475569")),

@@ -5,7 +5,7 @@ from sqlmodel import select
 import reflex as rx
 
 from gestao_rural.auth import AuthState
-from gestao_rural.models import ClassificacaoOpcoes, Cultura, Lavoura
+from gestao_rural.models import ClassificacaoOpcoes, Cultura, Lavoura, Lote
 from gestao_rural.components.layout import page_layout
 from gestao_rural.components.confirmar import botao_excluir
 
@@ -41,6 +41,13 @@ def _parse_inteiro(s: str) -> int:
     return int(s) if s.isdigit() else -1
 
 
+def _lavoura_em_lote(session, id_lavoura: int) -> bool:
+    return any(
+        any(item.get("id_lavoura") == id_lavoura for item in (lote.itens or []))
+        for lote in session.exec(select(Lote)).all()
+    )
+
+
 class LavouraRecord(BaseModel):
     id: int = 0
     nome: str = ""
@@ -52,6 +59,8 @@ class LavouraRecord(BaseModel):
     densidade_fmt: str = ""  # plantas por hectare
     metodo_irrigacao: str = ""
     ano_plantio: str = ""
+    percentual: float = 100.0
+    percentual_fmt: str = ""
     ativa: bool = True
     observacao: str = ""
 
@@ -76,6 +85,7 @@ class LavourasState(AuthState):
     f_plantas: str = ""
     f_irrigacao: str = ""
     f_ano: str = ""
+    f_pct: str = "100"
     f_ativa: bool = True
     f_observacao: str = ""
     f_error: str = ""
@@ -120,6 +130,8 @@ class LavourasState(AuthState):
                 densidade_fmt=_fmt_num(densidade, 0) if densidade else "—",
                 metodo_irrigacao=r.metodo_irrigacao,
                 ano_plantio=r.ano_plantio,
+                percentual=r.percentual_proprietario,
+                percentual_fmt=f"{_fmt_num(r.percentual_proprietario)}%",
                 ativa=r.ativa,
                 observacao=r.observacao,
             ))
@@ -143,6 +155,7 @@ class LavourasState(AuthState):
         self.f_plantas = ""
         self.f_irrigacao = self.opcoes_irrigacao[0] if self.opcoes_irrigacao else ""
         self.f_ano = ""
+        self.f_pct = "100"
         self.f_ativa = True
         self.f_observacao = ""
         self.f_error = ""
@@ -156,6 +169,7 @@ class LavourasState(AuthState):
         self.f_plantas = _fmt_num(rec.num_plantas, 0) if rec.num_plantas else ""
         self.f_irrigacao = rec.metodo_irrigacao
         self.f_ano = rec.ano_plantio
+        self.f_pct = _fmt_num(rec.percentual)
         self.f_ativa = rec.ativa
         self.f_observacao = rec.observacao
         self.f_error = ""
@@ -187,6 +201,10 @@ class LavourasState(AuthState):
         if ano and not (ano.isdigit() and len(ano) == 4):
             self.f_error = "Ano de plantio inválido (use 4 dígitos, ex: 2018)."
             return
+        pct = _parse_decimal(self.f_pct) if self.f_pct.strip() else 100.0
+        if pct <= 0 or pct > 100:
+            self.f_error = "O % do proprietário deve ser maior que 0 e no máximo 100 (sem meeiro = 100)."
+            return
 
         with rx.session() as session:
             duplicado = session.exec(
@@ -203,6 +221,13 @@ class LavourasState(AuthState):
                 lav = session.get(Lavoura, self.editing_id)
                 if not lav:
                     return
+                # Os lotes guardam safras da cultura atual: trocar a cultura os deixaria inconsistentes
+                if lav.id_cultura != cultura.id_cultura and _lavoura_em_lote(session, self.editing_id):
+                    self.f_error = (
+                        "Esta lavoura já está em lotes de colheita e a cultura não pode ser alterada. "
+                        "Se houve troca de cultura, inative esta lavoura e cadastre uma nova."
+                    )
+                    return
             else:
                 lav = Lavoura()
             lav.nome = nome
@@ -212,6 +237,7 @@ class LavourasState(AuthState):
             lav.num_plantas = plantas
             lav.metodo_irrigacao = self.f_irrigacao
             lav.ano_plantio = ano
+            lav.percentual_proprietario = round(pct, 2)
             lav.ativa = self.f_ativa
             lav.observacao = self.f_observacao.strip()
             session.add(lav)
@@ -222,9 +248,14 @@ class LavourasState(AuthState):
         self._load_registros()
 
     def delete(self, rec_id: int):
-        # Quando produções e custos passarem a referenciar a lavoura (etapas 2 e 3),
-        # a exclusão deverá ser bloqueada se houver registros vinculados.
+        # TODO etapa 3: bloquear também quando houver custos vinculados à lavoura.
         with rx.session() as session:
+            if _lavoura_em_lote(session, rec_id):
+                self.page_error = (
+                    "Esta lavoura faz parte de lotes de colheita e não pode ser excluída. "
+                    "Para retirá-la da lista, edite e desmarque \"Lavoura ativa\"."
+                )
+                return
             lav = session.get(Lavoura, rec_id)
             if lav:
                 session.delete(lav)
@@ -238,6 +269,7 @@ class LavourasState(AuthState):
     def set_f_plantas(self, v: str): self.f_plantas = v
     def set_f_irrigacao(self, v: str): self.f_irrigacao = v
     def set_f_ano(self, v: str): self.f_ano = v
+    def set_f_pct(self, v: str): self.f_pct = v
     def set_f_ativa(self, v: bool): self.f_ativa = v
     def set_f_observacao(self, v: str): self.f_observacao = v
 
@@ -301,6 +333,16 @@ def _lavoura_form() -> rx.Component:
             columns="2", spacing="3", width="100%",
         ),
         _form_field(
+            "% da produção do proprietário",
+            rx.vstack(
+                rx.input(placeholder="100", value=S.f_pct, on_change=S.set_f_pct, width="100%"),
+                rx.text("100 = sem meeiro. Ex: 50 se a produção é dividida meio a meio. "
+                        "Usado para sugerir a divisão nos lotes de colheita (lotes já lançados "
+                        "não mudam).", size="1", color="#94a3b8"),
+                spacing="1", width="100%",
+            ),
+        ),
+        _form_field(
             "Observação",
             rx.input(placeholder="Ex: variedade, espaçamento, histórico de renovação...",
                      value=S.f_observacao, on_change=S.set_f_observacao, width="100%"),
@@ -344,6 +386,7 @@ def _table_row(rec: LavouraRecord) -> rx.Component:
                       text_align="right"),
         rx.table.cell(rx.badge(rec.metodo_irrigacao, variant="soft", size="1", color_scheme="blue")),
         rx.table.cell(rx.text(rec.ano_plantio, size="2", color="#475569")),
+        rx.table.cell(rx.text(rec.percentual_fmt, size="2", color="#475569"), text_align="right"),
         rx.table.cell(
             rx.badge(rx.cond(rec.ativa, "Ativa", "Inativa"), variant="soft", size="1",
                      color_scheme=rx.cond(rec.ativa, "green", "gray"))
@@ -418,6 +461,7 @@ def lavouras_page() -> rx.Component:
                             rx.table.column_header_cell("Plantas/ha", color="#334155", text_align="right"),
                             rx.table.column_header_cell("Irrigação", color="#334155"),
                             rx.table.column_header_cell("Plantio", color="#334155"),
+                            rx.table.column_header_cell("% Propr.", color="#334155", text_align="right"),
                             rx.table.column_header_cell("Status", color="#334155"),
                             rx.table.column_header_cell("Observação", color="#334155"),
                             rx.table.column_header_cell(""),

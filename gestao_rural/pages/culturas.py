@@ -6,7 +6,7 @@ from sqlmodel import select
 import reflex as rx
 
 from gestao_rural.auth import AuthState
-from gestao_rural.models import ClassificacaoOpcoes, Cultura, Lavoura, Safra
+from gestao_rural.models import ClassificacaoOpcoes, Cultura, Lavoura, Lote, Producao, Safra
 from gestao_rural.components.layout import page_layout
 from gestao_rural.components.confirmar import botao_excluir
 from gestao_rural.safras import (
@@ -51,6 +51,13 @@ def _meses_entre(inicio: str, fim: str) -> int:
 def _ano_agricola_atual(mes_inicio: int) -> int:
     hoje = date.today()
     return hoje.year if hoje.month >= mes_inicio else hoje.year - 1
+
+
+def _safra_em_uso(session, id_safra: int) -> bool:
+    return bool(
+        session.exec(select(Lote).where(Lote.id_safra == id_safra)).first()
+        or session.exec(select(Producao).where(Producao.id_safra == id_safra)).first()
+    )
 
 
 def _motivo_conflito(nome: str, inicio: str, fim: str, existentes) -> str:
@@ -321,6 +328,11 @@ class CulturasState(AuthState):
                 saf = session.get(Safra, self.s_editing_id)
                 if not saf:
                     return
+                if saf.id_cultura != cult.id and _safra_em_uso(session, self.s_editing_id):
+                    self.s_error = (
+                        "Esta safra já tem lotes ou produções lançados e a cultura não pode ser alterada."
+                    )
+                    return
             else:
                 saf = Safra()
             saf.id_cultura = cult.id
@@ -336,9 +348,14 @@ class CulturasState(AuthState):
         self._load()
 
     def s_delete(self, rec_id: int):
-        # Quando produções e custos passarem a referenciar a safra (etapas 2 e 3),
-        # a exclusão deverá ser bloqueada se houver registros vinculados.
+        # TODO etapa 3: bloquear também quando houver custos vinculados à safra.
         with rx.session() as session:
+            if _safra_em_uso(session, rec_id):
+                self.page_error = (
+                    "Esta safra possui lotes ou produções lançados e não pode ser excluída."
+                )
+                self.page_info = ""
+                return
             saf = session.get(Safra, rec_id)
             if saf:
                 session.delete(saf)

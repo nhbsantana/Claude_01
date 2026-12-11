@@ -68,7 +68,7 @@ class LocalEstoque(SQLModel, table=True):
         sa_column=Column(Integer, primary_key=True, autoincrement=True),
     )
     nome: str = ""
-    tipo: str = "Próprio"  # "Próprio" | "Terceiro"
+    tipo: str = "Próprio"  # "Próprio" | "Terceiro" | "Secador" (estoque temporário pós-colheita)
     empresa: str = ""
     cnpj: str = ""
     telefone: str = ""
@@ -121,6 +121,8 @@ class Lavoura(SQLModel, table=True):
     num_plantas: int = 0
     metodo_irrigacao: str = ""  # opções em ClassificacaoOpcoes, campo "metodo_irrigacao"
     ano_plantio: str = ""
+    # Parte da produção que fica com o proprietário (100 = sem meeiro)
+    percentual_proprietario: float = 100.0
     ativa: bool = True
     observacao: str = ""
 
@@ -139,6 +141,59 @@ class Producao(SQLModel, table=True):
     id_local: Optional[int] = Field(default=None)
     local_estoque: str = ""
     nota_fiscal: str = ""
+    observacao: str = ""
+    id_safra: Optional[int] = Field(default=None)  # preenchida nas entradas geradas por lote
+    id_lote: Optional[int] = Field(default=None)  # entrada gerada automaticamente por um lote
+
+
+class Lote(SQLModel, table=True):
+    """Lote de beneficiamento: café maduro enviado ao secador e o resultado que retorna.
+
+    Quando o lote é concluído, a produção do proprietário entra no estoque (Producao, vinculada
+    por `id_producao`) no local do próprio secador (`id_secador`, LocalEstoque do tipo
+    "Secador"). Dali o café segue para os armazéns por meio de transferências.
+    """
+    __tablename__ = "lote"
+
+    id_lote: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    numero: str = ""  # identificação do lote no prestador
+    id_secador: Optional[int] = Field(default=None)  # LocalEstoque (tipo "Secador")
+    prestador: str = ""  # nome do secador (cópia para exibição; atualizado ao renomear)
+    id_safra: Optional[int] = Field(default=None)
+    data_entrada: str = ""  # AAAA-MM-DD
+    sacos_maduros: float = 0.0  # total contado na entrada (valor oficial)
+    # Composição: [{"id_lavoura": int, "sacos": float, "pct": float}]
+    #   sacos = 0 quando não se sabe a divisão; pct = % do proprietário da lavoura no lançamento
+    itens: List[dict] = Field(default_factory=list, sa_column=Column(JSON))
+    data_saida: str = ""  # AAAA-MM-DD; vazio enquanto em secagem
+    sacas_bruto: float = 0.0
+    sacas_retencao: float = 0.0  # sacas cobradas pelo secador
+    sacas_liquido: float = 0.0  # bruto - retenção (calculado)
+    percentual_proprietario: float = 100.0  # % do líquido que fica com o proprietário
+    sacas_proprietario: float = 0.0  # líquido x percentual (calculado; vai para o estoque)
+    id_producao: Optional[int] = Field(default=None)
+    observacao: str = ""
+
+
+class Transferencia(SQLModel, table=True):
+    """Movimentação de estoque entre dois locais (ex: do secador para o armazém)."""
+    __tablename__ = "transferencia"
+
+    id_transferencia: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    data: str = ""  # AAAA-MM-DD
+    produto: str = ""
+    unidade: str = ""
+    quantidade: float = 0.0
+    id_origem: Optional[int] = Field(default=None)
+    origem: str = ""  # nome do local (cópia para exibição)
+    id_destino: Optional[int] = Field(default=None)
+    destino: str = ""
     observacao: str = ""
 
 

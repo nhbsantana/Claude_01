@@ -10,6 +10,7 @@ from gestao_rural.pages.notas import notas_page, NotasState
 from gestao_rural.pages.financeiro import financeiro_page, FinanceiroState
 from gestao_rural.pages.receitas import receitas_page, ReceitasState
 from gestao_rural.pages.producao import producao_page, ProducaoState
+from gestao_rural.pages.estoque import estoque_page, EstoqueState
 from gestao_rural.pages.configuracoes import configuracoes_page, ConfigState
 from gestao_rural.pages.usuarios import usuarios_page, UsuariosState
 from gestao_rural.pages.fornecedores import fornecedores_page, FornecedoresState
@@ -17,6 +18,8 @@ from gestao_rural.pages.contas import contas_page, ContasState
 from gestao_rural.pages.locais import locais_page, LocaisState
 from gestao_rural.pages.lavouras import lavouras_page, LavourasState
 from gestao_rural.pages.culturas import culturas_page, CulturasState
+from gestao_rural.pages.produtividade import produtividade_page, ProdutividadeState
+from gestao_rural.pages.colheita import colheita_page, ColheitaState
 
 init_db()
 
@@ -47,6 +50,11 @@ app.add_page(
     producao_page,
     route="/producao",
     on_load=ProducaoState.on_page_load,
+)
+app.add_page(
+    estoque_page,
+    route="/estoque",
+    on_load=EstoqueState.on_page_load,
 )
 app.add_page(
     configuracoes_page,
@@ -82,5 +90,15 @@ app.add_page(
     culturas_page,
     route="/culturas",
     on_load=CulturasState.on_page_load,
+)
+app.add_page(
+    produtividade_page,
+    route="/produtividade",
+    on_load=ProdutividadeState.on_page_load,
+)
+app.add_page(
+    colheita_page,
+    route="/colheita",
+    on_load=ColheitaState.on_page_load,
 )
 app.add_page(home_page, route="/", on_load=HomeState.on_page_load)
