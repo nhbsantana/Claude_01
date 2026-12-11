@@ -11,6 +11,8 @@ Sistema web de controle contábil e financeiro para propriedade rural. O foco é
 
 ## Estrutura de Dados
 
+> Esta seção registra a especificação inicial. O esquema atual está em `gestao_rural/models.py`: o lado contábil virou `Nota` + `Parcela` + `ItemNota`, o financeiro referencia parcelas (`ids_parcela`), e foram criados `Fornecedor`, `Conta`, `Receita`, além dos modelos de produção e estoque descritos mais abaixo.
+
 ### 1. Tabela Contábil
 - **Campos:** `id_contabil`, `data`, `num_nota`, `fornecedor`, `valor`, `observacao`, `forma_pagamento`, `responsavel`, `reembolsado` (bool), `quitado` (bool - calculado), `ids_financeiro` (JSON list).
 - **Classificações (Dropdowns Configuráveis):**
@@ -56,8 +58,30 @@ O campo `quitado` na tabela Contábil deve ser atualizado via lógica de backend
 - **Integração:** Visualizar o descasamento entre o montante total de gastos (Contábil) vs o montante efetivamente pago (Financeiro).
 - Filtros e gráficos serão definidos iterativamente após a primeira versão funcional.
 
+### Produção, Colheita e Estoque
+Modelos em `gestao_rural/models.py`; regras de cálculo isoladas em `lotes.py` e `estoque_calc.py`.
+
+- **Cadastros base:** `Cultura` (ciclo: `safras_por_ano`, `mes_inicio`, unidade padrão), `Safra` (`inicio`/`fim` em "AAAA-MM", ligada à cultura), `Lavoura` (área, nº de plantas, cultura, `percentual_proprietario` — % da produção que fica com o proprietário, o restante é dos meeiros).
+- **Locais de estoque (`LocalEstoque`):** tipos `Próprio`, `Terceiro` e `Secador`. O secador é o estoque temporário pós-colheita.
+- **Colheita por lotes (`Lote`, página `/colheita`):**
+  - Cada lote vai a um secador (`id_secador`) e lista em `itens` as lavouras de origem (`{"id_lavoura", "sacos", "pct"}`; o `pct` é um snapshot do % da lavoura).
+  - Na saída o usuário informa as sacas bruto, a **retenção do secador em sacas** e o **% do proprietário** (sugerido pela média ponderada dos itens, editável).
+  - O sistema calcula `sacas_liquido = bruto − retenção` e `sacas_proprietario = líquido × % / 100`.
+  - Ao concluir, o lote gera automaticamente uma entrada `Producao` (`id_lote`, `id_safra`) no secador. Essa entrada só pode ser editada ou excluída pela página Colheita.
+- **Produtividade por lavoura:** `lotes.distribuir_lote` rateia o lote entre as lavouras pela proporção de sacos (ou pela área, quando faltam os sacos), respeitando o % de cada lavoura.
+- **Estoque (página `/estoque`, "Estoque e Vendas"):**
+  - O saldo é **derivado**, nunca armazenado: entradas (`Producao`) + `Transferencia` (origem → destino) − `Venda`, por (local, produto, unidade).
+  - **Safra por FIFO:** transferências e vendas retiram sempre da safra mais antiga (ordem por `Safra.inicio`; "sem safra" conta como a mais antiga). O produtor nunca informa a safra na venda.
+  - Ordem dos eventos no mesmo dia: produção → transferência → venda.
+  - Filtros globais da página: Local (inclui secadores), Cultura/Produto e Safra.
+  - **Venda adiantada:** só a venda pode deixar o saldo negativo (com aviso). O déficit é coberto pela próxima entrada no local, e a venda passa a ser atribuída à safra que a cobriu.
+  - Excluir ou reduzir entradas, lotes ou transferências é bloqueado se algum saldo ficar (mais) negativo.
+- **Página Produção (`/producao`):** análise com seleção de safras (ou todo o histórico) e visões por lote, por lavoura e por safra.
+- **Exclusões:** sempre com diálogo de confirmação (`components/confirmar.py`). Exclusões de cadastros referenciados (local com lotes ou transferências, lavoura em lotes) são bloqueadas.
+- **Pendente (etapa 3):** custo por lavoura. Falta definir a base de rateio dos custos gerais e vincular `ItemNota` a lavoura/safra.
+
 ### Deploy / Hospedagem
-- Alvo: nuvem (plataforma a definir — candidatos: Fly.io ou Railway, ambos com suporte a WebSockets necessário para Reflex).
+- Alvo: VM Ampere (ARM, Ubuntu 24.04) na Oracle Cloud Free Tier, seguindo `Guia_Deploy_Oracle_Cloud.pdf` (gerado por `gerar_guia_deploy.py`). A Parte 3 do guia já foi concluída; o deploy (Parte 4 em diante) está pendente.
 - Prioridade: baixo custo, com nível razoável de segurança e disponibilidade.
 - Credenciais sensíveis (ex: `ADMIN_PASSWORD`, string de conexão do PostgreSQL) gerenciadas exclusivamente via variáveis de ambiente, nunca no código-fonte.
 
