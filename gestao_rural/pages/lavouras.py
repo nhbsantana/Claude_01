@@ -5,7 +5,7 @@ from sqlmodel import select
 import reflex as rx
 
 from gestao_rural.auth import AuthState
-from gestao_rural.models import ClassificacaoOpcoes, Cultura, Lavoura, Lote
+from gestao_rural.models import ChaveRateio, ClassificacaoOpcoes, Cultura, ItemNota, Lavoura, Lote
 from gestao_rural.components.layout import page_layout
 from gestao_rural.components.confirmar import botao_excluir
 
@@ -46,6 +46,15 @@ def _lavoura_em_lote(session, id_lavoura: int) -> bool:
         any(item.get("id_lavoura") == id_lavoura for item in (lote.itens or []))
         for lote in session.exec(select(Lote)).all()
     )
+
+
+def _lavoura_em_custos(session, id_lavoura: int) -> bool:
+    """Lavoura usada em alguma chave de rateio ou no snapshot de rateio de itens de notas."""
+    def _contem(rateio) -> bool:
+        return any(r.get("id_lavoura") == id_lavoura for r in (rateio or []))
+    if any(_contem(c.rateio) for c in session.exec(select(ChaveRateio)).all()):
+        return True
+    return any(_contem(r) for r in session.exec(select(ItemNota.rateio)).all())
 
 
 class LavouraRecord(BaseModel):
@@ -248,12 +257,17 @@ class LavourasState(AuthState):
         self._load_registros()
 
     def delete(self, rec_id: int):
-        # TODO etapa 3: bloquear também quando houver custos vinculados à lavoura.
         with rx.session() as session:
             if _lavoura_em_lote(session, rec_id):
                 self.page_error = (
                     "Esta lavoura faz parte de lotes de colheita e não pode ser excluída. "
                     "Para retirá-la da lista, edite e desmarque \"Lavoura ativa\"."
+                )
+                return
+            if _lavoura_em_custos(session, rec_id):
+                self.page_error = (
+                    "Esta lavoura está em chaves de rateio ou em custos já lançados e não pode "
+                    "ser excluída. Para retirá-la da lista, edite e desmarque \"Lavoura ativa\"."
                 )
                 return
             lav = session.get(Lavoura, rec_id)

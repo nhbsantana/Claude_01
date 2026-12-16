@@ -12,7 +12,6 @@ CAMPOS_LABEL = {
     "natureza": "Natureza",
     "categoria": "Categoria",
     "aplicacao": "Aplicação",
-    "local_ativo": "Local/Ativo",
     "origem_receita": "Origem da Receita",
     "produto_producao": "Produto (Produção)",
     "unidade_producao": "Unidade (Produção)",

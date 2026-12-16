@@ -7,7 +7,9 @@ import plotly.graph_objects as go
 import reflex as rx
 
 from gestao_rural.auth import AuthState
-from gestao_rural.models import Nota, Financeiro, ItemNota, Parcela, Conta, ClassificacaoOpcoes
+from gestao_rural.models import (
+    Nota, Financeiro, ItemNota, Parcela, Conta, ClassificacaoOpcoes, ChaveRateio,
+)
 from gestao_rural.components.layout import page_layout
 from gestao_rural.money_mask import format_money_mask, money_str_to_float
 from gestao_rural.pages.notas import (
@@ -344,6 +346,10 @@ class DashboardState(AuthState):
                     select(ClassificacaoOpcoes).where(ClassificacaoOpcoes.campo == campo)
                 ).all()
                 setattr(self, f"opcoes_{campo}", [o.valor for o in opcoes])
+            # Local/Ativo = chaves de rateio (inclui inativas, para filtrar lançamentos antigos)
+            self.opcoes_local_ativo = [
+                c.nome for c in session.exec(select(ChaveRateio).order_by(ChaveRateio.nome)).all()
+            ]
 
     def _load_contas(self):
         with rx.session() as session:
@@ -736,7 +742,7 @@ def _filtros_contabil() -> rx.Component:
                 _multi_select("Natureza", S.natureza_opcoes_marcadas, S.c_natureza.length(), S.toggle_c_natureza),
                 _multi_select("Categoria", S.categoria_opcoes_marcadas, S.c_categoria.length(), S.toggle_c_categoria),
                 _multi_select("Aplicação", S.aplicacao_opcoes_marcadas, S.c_aplicacao.length(), S.toggle_c_aplicacao),
-                _multi_select("Local/Ativo", S.local_ativo_opcoes_marcadas, S.c_local_ativo.length(), S.toggle_c_local_ativo),
+                _multi_select("Chave de Rateio", S.local_ativo_opcoes_marcadas, S.c_local_ativo.length(), S.toggle_c_local_ativo),
                 columns="4", spacing="2", width="100%",
             ),
             rx.hstack(
@@ -915,7 +921,7 @@ def _contabil_tab() -> rx.Component:
             _pie_card("Natureza", S.fig_natureza),
             _pie_card("Categoria", S.fig_categoria),
             _pie_card("Aplicação", S.fig_aplicacao),
-            _pie_card("Local/Ativo", S.fig_local_ativo),
+            _pie_card("Chave de Rateio", S.fig_local_ativo),
             columns="2", spacing="4", width="100%",
         ),
         rx.card(

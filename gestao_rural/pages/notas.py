@@ -2,14 +2,18 @@ import csv
 import datetime
 import io
 import json
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel
 from sqlmodel import select
 import reflex as rx
 
 from gestao_rural.auth import AuthState
-from gestao_rural.models import Nota, Parcela, ClassificacaoOpcoes, ItemNota, Financeiro, Fornecedor
+from gestao_rural.models import (
+    Nota, Parcela, ClassificacaoOpcoes, ItemNota, Financeiro, Fornecedor,
+    ChaveRateio, Lavoura, Safra,
+)
+from gestao_rural.custos_calc import TIPO_PRODUCAO, distribuir_custo, normalizar_rateio
 from gestao_rural.nota_parser import ItemNotaImport, parse_nota_fiscal
 from gestao_rural.components.layout import page_layout
 from gestao_rural.components.confirmar import botao_excluir
@@ -20,7 +24,10 @@ UNIDADES = ["un", "pc", "kg", "g", "t", "L", "mL", "saco", "cx", "m", "m²", "m�
 
 FORMAS_PAGAMENTO = ["Pix", "Dinheiro", "Cartão de Crédito", "Boleto", "Transferência"]
 
-CAMPOS_CLASSIFICACAO = ["natureza", "categoria", "aplicacao", "local_ativo"]
+# Listas de ClassificacaoOpcoes. O "Local/Ativo" (local_ativo) vem das chaves de rateio.
+CAMPOS_CLASSIFICACAO = ["natureza", "categoria", "aplicacao"]
+
+PENDENCIAS_ITEM = ["Sem chave de rateio", "Sem safra"]
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -121,7 +128,10 @@ class ItemFormData(BaseModel):
     natureza: str = ""
     categoria: str = ""
     aplicacao: str = ""
-    local_ativo: str = ""
+    local_ativo: str = ""  # nome da chave de rateio
+    safra: str = ""
+    # Snapshot do rateio gravado no banco (JSON); "" = calcular pela chave atual ao salvar
+    rateio_json: str = ""
 
 
 class ItemNotaDisplayRecord(BaseModel):
@@ -139,6 +149,7 @@ class ItemNotaDisplayRecord(BaseModel):
     categoria: str = ""
     aplicacao: str = ""
     local_ativo: str = ""
+    safra: str = ""
     observacao: str = ""
 
 
@@ -153,7 +164,13 @@ class NotasState(AuthState):
     opcoes_natureza: List[str] = []
     opcoes_categoria: List[str] = []
     opcoes_aplicacao: List[str] = []
-    opcoes_local_ativo: List[str] = []
+    opcoes_local_ativo: List[str] = []  # chaves de rateio ativas
+
+    # Chaves de rateio (por nome; inclui inativas, para itens antigos)
+    chaves_tipo: Dict[str, str] = {}
+    chaves_rateio_json: Dict[str, str] = {}
+    safras_por_chave: Dict[str, List[str]] = {}  # safras da cultura da chave (Produção)
+    lavoura_nomes: Dict[str, str] = {}  # str(id_lavoura) -> nome
 
     # KPIs
     total_geral: float = 0.0
@@ -189,6 +206,8 @@ class NotasState(AuthState):
     filtro_item_categoria: str = ""
     filtro_item_aplicacao: str = ""
     filtro_item_local_ativo: str = ""
+    filtro_item_safra: str = ""
+    filtro_item_pendencia: str = ""
 
     # Dialog principal
     dialog_open: bool = False
@@ -216,12 +235,14 @@ class NotasState(AuthState):
     f_categoria: str = ""
     f_aplicacao: str = ""
     f_local_ativo: str = ""
+    f_safra: str = ""
     f_tipo_pagamento: str = "à vista"
     f_data_vencimento: str = ""
     f_num_parcelas: int = 2
     f_data_primeira_parcela: str = ""
     f_parcelas: List[ParcelaFormData] = []
     parcela_erro_open: bool = False
+    parcela_erro_titulo: str = "Divergência nas Parcelas"
     parcela_erro_msg: str = ""
     # Ajustes de valor
     f_desconto: str = "0,00"
@@ -249,6 +270,10 @@ class NotasState(AuthState):
     f_item_categoria: str = ""
     f_item_aplicacao: str = ""
     f_item_local_ativo: str = ""
+    f_item_safra: str = ""
+    f_item_rateio_json: str = ""
+    f_item_chave_original: str = ""  # chave do item ao abrir a edição (preserva o snapshot)
+    f_item_error: str = ""
 
     # Importação de nota fiscal via IA
     nota_import_dialog_open: bool = False
@@ -376,6 +401,48 @@ class NotasState(AuthState):
         p = money_str_to_float(self.f_item_preco_unitario)
         return _fmt(q * p)
 
+    # Chave de rateio / safra
+    @rx.var
+    def f_chave_producao(self) -> bool:
+        return self.chaves_tipo.get(self.f_local_ativo, "") == TIPO_PRODUCAO
+
+    @rx.var
+    def f_safra_opcoes(self) -> List[str]:
+        return self.safras_por_chave.get(self.f_local_ativo, [])
+
+    @rx.var
+    def f_item_chave_producao(self) -> bool:
+        return self.chaves_tipo.get(self.f_item_local_ativo, "") == TIPO_PRODUCAO
+
+    @rx.var
+    def f_item_safra_opcoes(self) -> List[str]:
+        return self.safras_por_chave.get(self.f_item_local_ativo, [])
+
+    @rx.var
+    def f_item_preview(self) -> str:
+        """Divisão do valor do item entre as lavouras, ex: "Lavoura 1: R$ 300,00 · ..."."""
+        rateio = self._rateio_para(self.f_item_local_ativo, self.f_item_chave_original,
+                                   self.f_item_rateio_json)
+        if not rateio:
+            return ""
+        try:
+            q = float(self.f_item_quantidade.replace(",", "."))
+        except ValueError:
+            q = 0.0
+        valor = round(q * money_str_to_float(self.f_item_preco_unitario), 2)
+        partes = distribuir_custo(valor, rateio)
+        return " · ".join(
+            f"{self.lavoura_nomes.get(str(k), '?')}: {_fmt(v)}" for k, v in partes.items()
+        )
+
+    def _rateio_para(self, chave: str, chave_original: str, snapshot_json: str) -> List[dict]:
+        """Snapshot gravado no item se a chave não mudou (e ele não está vazio); senão, a chave atual."""
+        if chave and chave == chave_original and snapshot_json:
+            snap = normalizar_rateio(_parse_ids(snapshot_json))
+            if snap:
+                return snap
+        return normalizar_rateio(_parse_ids(self.chaves_rateio_json.get(chave, "[]")))
+
     # ── Carregamento ───────────────────────────────────────────────────────────
 
     def on_page_load(self):
@@ -402,6 +469,68 @@ class NotasState(AuthState):
                     select(ClassificacaoOpcoes).where(ClassificacaoOpcoes.campo == campo)
                 ).all()
                 setattr(self, f"opcoes_{campo}", [o.valor for o in opcoes])
+
+            chaves = session.exec(select(ChaveRateio).order_by(ChaveRateio.nome)).all()
+            lavouras = session.exec(select(Lavoura)).all()
+            safras = session.exec(select(Safra).order_by(Safra.inicio.desc())).all()
+
+        cultura_lav = {lav.id_lavoura: lav.id_cultura for lav in lavouras}
+        safras_cultura: Dict[int, List[str]] = {}
+        for s in safras:
+            safras_cultura.setdefault(s.id_cultura or 0, []).append(s.nome)
+
+        self.lavoura_nomes = {str(lav.id_lavoura): lav.nome for lav in lavouras}
+        self.opcoes_local_ativo = [c.nome for c in chaves if c.ativa]
+        self.chaves_tipo = {c.nome: c.tipo for c in chaves}
+        self.chaves_rateio_json = {c.nome: json.dumps(normalizar_rateio(c.rateio)) for c in chaves}
+        safras_por_chave: Dict[str, List[str]] = {}
+        for c in chaves:
+            rateio = normalizar_rateio(c.rateio)
+            if c.tipo == TIPO_PRODUCAO and rateio:
+                id_cultura = cultura_lav.get(rateio[0]["id_lavoura"]) or 0
+                safras_por_chave[c.nome] = safras_cultura.get(id_cultura, [])
+        self.safras_por_chave = safras_por_chave
+
+    def _erro_classificacao(self, chave: str, safra: str) -> str:
+        """Mensagem de erro da chave/safra de um item ("" se ok)."""
+        if not chave:
+            return "Informe a chave de rateio."
+        if chave not in self.chaves_tipo:
+            return f'A chave de rateio "{chave}" não existe mais.'
+        if self.chaves_tipo[chave] == TIPO_PRODUCAO:
+            opcoes = self.safras_por_chave.get(chave, [])
+            if not opcoes:
+                return (f'A chave "{chave}" não tem safras cadastradas para a sua cultura '
+                        "(ou ainda não tem lavouras). Ajuste em Culturas e Safras / Chaves de Rateio.")
+            if not safra:
+                return f'Informe a safra (chave de Produção "{chave}").'
+            if safra not in opcoes:
+                return f'A safra "{safra}" não pertence à cultura da chave "{chave}".'
+        return ""
+
+    def _resolver_classificacao(self, session, fi: ItemFormData) -> dict:
+        """Campos de chave/safra a gravar no ItemNota (usa os padrões da nota quando vazios)."""
+        chave_nome = fi.local_ativo or self.f_local_ativo
+        safra_nome = fi.safra or self.f_safra
+        chave = session.exec(select(ChaveRateio).where(ChaveRateio.nome == chave_nome)).first()
+        if not chave:
+            return {"local_ativo": chave_nome, "id_chave": None, "rateio": [],
+                    "id_safra": None, "safra": ""}
+        chave_original = fi.local_ativo if fi.rateio_json else ""
+        rateio = self._rateio_para(chave_nome, chave_original, fi.rateio_json)
+        if chave.tipo != TIPO_PRODUCAO and not (chave_original and rateio):
+            rateio = []
+        id_safra, safra_gravada = None, ""
+        if rateio and safra_nome:
+            lav = session.get(Lavoura, rateio[0]["id_lavoura"])
+            if lav:
+                s = session.exec(
+                    select(Safra).where(Safra.nome == safra_nome, Safra.id_cultura == lav.id_cultura)
+                ).first()
+                if s:
+                    id_safra, safra_gravada = s.id_safra, s.nome
+        return {"local_ativo": chave.nome, "id_chave": chave.id_chave, "rateio": rateio,
+                "id_safra": id_safra, "safra": safra_gravada}
 
     def _load_records(self):
         hoje = datetime.date.today()
@@ -524,8 +653,20 @@ class NotasState(AuthState):
                 query = query.where(ItemNota.aplicacao == self.filtro_item_aplicacao)
             if self.filtro_item_local_ativo:
                 query = query.where(ItemNota.local_ativo == self.filtro_item_local_ativo)
+            if self.filtro_item_safra.strip():
+                query = query.where(ItemNota.safra.ilike(f"%{self.filtro_item_safra.strip()}%"))
             query = query.order_by(ItemNota.data.desc(), ItemNota.id)
             rows = session.exec(query).all()
+            if self.filtro_item_pendencia == "Sem chave de rateio":
+                rows = [r for r in rows if not r.id_chave]
+            elif self.filtro_item_pendencia == "Sem safra":
+                # Produção = chave de Produção hoje ou rateio gravado no item
+                rows = [
+                    r for r in rows if not r.id_safra and (
+                        normalizar_rateio(r.rateio)
+                        or self.chaves_tipo.get(r.local_ativo, "") == TIPO_PRODUCAO
+                    )
+                ]
             self.todos_itens = [
                 ItemNotaDisplayRecord(
                     id=r.id or 0,
@@ -542,6 +683,7 @@ class NotasState(AuthState):
                     categoria=r.categoria,
                     aplicacao=r.aplicacao,
                     local_ativo=r.local_ativo,
+                    safra=r.safra or "",
                     observacao=r.observacao,
                 )
                 for r in rows
@@ -659,6 +801,8 @@ class NotasState(AuthState):
     def set_filtro_item_categoria(self, v: str): self.filtro_item_categoria = v
     def set_filtro_item_aplicacao(self, v: str): self.filtro_item_aplicacao = v
     def set_filtro_item_local_ativo(self, v: str): self.filtro_item_local_ativo = v
+    def set_filtro_item_safra(self, v: str): self.filtro_item_safra = v
+    def set_filtro_item_pendencia(self, v: str): self.filtro_item_pendencia = v
 
     def aplicar_filtros_itens(self): self._load_todos_itens()
 
@@ -674,6 +818,8 @@ class NotasState(AuthState):
         self.filtro_item_categoria = ""
         self.filtro_item_aplicacao = ""
         self.filtro_item_local_ativo = ""
+        self.filtro_item_safra = ""
+        self.filtro_item_pendencia = ""
         self._load_todos_itens()
 
     def download_notas_csv(self):
@@ -702,14 +848,14 @@ class NotasState(AuthState):
             "ID", "ID Nota", "Nº Nota", "Data", "Fornecedor", "Produto",
             "Quantidade", "Unidade", "Preço Unitário", "Valor Total",
             "Natureza", "Categoria", "Aplicação",
-            "Local/Ativo", "Observação",
+            "Chave de Rateio", "Safra", "Observação",
         ])
         for r in self.todos_itens:
             writer.writerow([
                 r.id, r.id_nota, r.num_nota, r.data, r.fornecedor, r.produto,
                 r.quantidade, r.unidade, r.preco_unitario, r.valor_total,
                 r.natureza, r.categoria, r.aplicacao,
-                r.local_ativo, r.observacao,
+                r.local_ativo, r.safra, r.observacao,
             ])
         return rx.download(data=buf.getvalue().encode("utf-8-sig"), filename="itens.csv")
 
@@ -731,6 +877,7 @@ class NotasState(AuthState):
         self.f_categoria = ""
         self.f_aplicacao = ""
         self.f_local_ativo = ""
+        self.f_safra = ""
         self.f_tipo_pagamento = "à vista"
         self.f_data_vencimento = ""
         self.f_num_parcelas = 2
@@ -770,6 +917,7 @@ class NotasState(AuthState):
         self.f_categoria = ""
         self.f_aplicacao = ""
         self.f_local_ativo = ""
+        self.f_safra = ""
         self.f_tipo_pagamento = rec.tipo_pagamento
         self.f_data_vencimento = ""
         self.f_num_parcelas = 2
@@ -821,6 +969,8 @@ class NotasState(AuthState):
                     categoria=r.categoria,
                     aplicacao=r.aplicacao,
                     local_ativo=r.local_ativo,
+                    safra=r.safra or "",
+                    rateio_json=json.dumps(normalizar_rateio(r.rateio)),
                 ))
             self.f_itens = local_items
             self.f_next_local_idx = len(itens) + 1
@@ -844,7 +994,13 @@ class NotasState(AuthState):
     def set_f_natureza(self, v: str): self.f_natureza = v
     def set_f_categoria(self, v: str): self.f_categoria = v
     def set_f_aplicacao(self, v: str): self.f_aplicacao = v
-    def set_f_local_ativo(self, v: str): self.f_local_ativo = v
+    def set_f_local_ativo(self, v: str):
+        self.f_local_ativo = v
+        if self.f_safra not in self.safras_por_chave.get(v, []):
+            self.f_safra = ""
+
+    def set_f_safra(self, v: str): self.f_safra = v
+
     def set_f_tipo_pagamento(self, v: str):
         self.f_tipo_pagamento = v
         if v == "parcelado":
@@ -903,6 +1059,10 @@ class NotasState(AuthState):
         self.f_item_categoria = self.f_categoria
         self.f_item_aplicacao = self.f_aplicacao
         self.f_item_local_ativo = self.f_local_ativo
+        self.f_item_safra = self.f_safra
+        self.f_item_rateio_json = ""
+        self.f_item_chave_original = ""
+        self.f_item_error = ""
         self.f_item_visible = True
 
     def edit_item(self, local_idx: int):
@@ -919,6 +1079,10 @@ class NotasState(AuthState):
                 self.f_item_categoria = item.categoria or self.f_categoria
                 self.f_item_aplicacao = item.aplicacao or self.f_aplicacao
                 self.f_item_local_ativo = item.local_ativo or self.f_local_ativo
+                self.f_item_safra = item.safra or (self.f_safra if not item.local_ativo else "")
+                self.f_item_rateio_json = item.rateio_json
+                self.f_item_chave_original = item.local_ativo
+                self.f_item_error = ""
                 self.f_item_visible = True
                 break
 
@@ -928,11 +1092,23 @@ class NotasState(AuthState):
 
     def add_or_update_item(self):
         if not self.f_item_produto.strip():
+            self.f_item_error = "Informe o produto."
             return
         try:
             qtd = float(self.f_item_quantidade.replace(",", "."))
         except ValueError:
+            self.f_item_error = "Quantidade inválida."
             return
+        producao = self.chaves_tipo.get(self.f_item_local_ativo, "") == TIPO_PRODUCAO
+        safra = self.f_item_safra if producao else ""
+        erro = self._erro_classificacao(self.f_item_local_ativo, safra)
+        if erro:
+            self.f_item_error = erro
+            return
+        self.f_item_error = ""
+        # Mesma chave de antes: mantém o rateio gravado no item; chave trocada: usa a atual
+        rateio_json = (self.f_item_rateio_json
+                       if self.f_item_local_ativo == self.f_item_chave_original else "")
         preco = money_str_to_float(self.f_item_preco_unitario)
         total = round(qtd * preco, 2)
 
@@ -950,6 +1126,8 @@ class NotasState(AuthState):
                 categoria=self.f_item_categoria,
                 aplicacao=self.f_item_aplicacao,
                 local_ativo=self.f_item_local_ativo,
+                safra=safra,
+                rateio_json=rateio_json,
             )
             self.f_itens = [*self.f_itens, novo]
             self.f_next_local_idx += 1
@@ -970,6 +1148,8 @@ class NotasState(AuthState):
                         categoria=self.f_item_categoria,
                         aplicacao=self.f_item_aplicacao,
                         local_ativo=self.f_item_local_ativo,
+                        safra=safra,
+                        rateio_json=rateio_json,
                     )
                     break
             self.f_itens = items
@@ -988,13 +1168,31 @@ class NotasState(AuthState):
     def set_f_item_natureza(self, v: str): self.f_item_natureza = v
     def set_f_item_categoria(self, v: str): self.f_item_categoria = v
     def set_f_item_aplicacao(self, v: str): self.f_item_aplicacao = v
-    def set_f_item_local_ativo(self, v: str): self.f_item_local_ativo = v
+    def set_f_item_local_ativo(self, v: str):
+        self.f_item_local_ativo = v
+        if self.f_item_safra not in self.safras_por_chave.get(v, []):
+            self.f_item_safra = ""
+
+    def set_f_item_safra(self, v: str): self.f_item_safra = v
 
     # ── Salvar / Deletar ───────────────────────────────────────────────────────
 
     def save(self):
         if not self.f_id_fornecedor:
             return
+
+        # Toda nota precisa de chave de rateio em cada item (e safra nas chaves de Produção)
+        for fi in self.f_itens:
+            chave = fi.local_ativo or self.f_local_ativo
+            producao = self.chaves_tipo.get(chave, "") == TIPO_PRODUCAO
+            erro = self._erro_classificacao(chave, (fi.safra or self.f_safra) if producao else "")
+            if erro:
+                self.parcela_erro_titulo = "Classificação incompleta"
+                self.parcela_erro_msg = (
+                    f'Item "{fi.produto}": {erro} Edite o item ou preencha a chave/safra padrão da nota.'
+                )
+                self.parcela_erro_open = True
+                return
 
         if (
             not self.editing_id
@@ -1006,6 +1204,7 @@ class NotasState(AuthState):
                 detalhe = f"Faltam {_fmt(abs(diff))} para completar o valor total."
             else:
                 detalhe = f"As parcelas somam {_fmt(abs(diff))} a mais que o valor total."
+            self.parcela_erro_titulo = "Divergência nas Parcelas"
             self.parcela_erro_msg = (
                 f"A soma das parcelas ({self.f_parcelas_soma_fmt}) é diferente do valor "
                 f"total da nota ({self.f_valor_total_fmt}). {detalhe}"
@@ -1057,7 +1256,7 @@ class NotasState(AuthState):
                     session.commit()
 
                     for fi in self.f_itens:
-                        session.add(self._make_item_nota(fi, self.editing_id, data_nota, fornecedor_nome))
+                        session.add(self._make_item_nota(session, fi, self.editing_id, data_nota, fornecedor_nome))
                     session.commit()
                     self._recalculate_quitado(self.editing_id, session)
                     session.commit()
@@ -1088,7 +1287,7 @@ class NotasState(AuthState):
                 nota_id = nota.id_nota or 0
 
                 for fi in self.f_itens:
-                    session.add(self._make_item_nota(fi, nota_id, data_nota, fornecedor_nome))
+                    session.add(self._make_item_nota(session, fi, nota_id, data_nota, fornecedor_nome))
 
                 parcelas = self._build_parcelas(nota_id, valor_total)
                 for p in parcelas:
@@ -1107,7 +1306,8 @@ class NotasState(AuthState):
         self._load_records()
         self._load_todos_itens()
 
-    def _make_item_nota(self, fi: ItemFormData, nota_id: int, data_nota: str, fornecedor_nome: str = "") -> ItemNota:
+    def _make_item_nota(self, session, fi: ItemFormData, nota_id: int, data_nota: str,
+                        fornecedor_nome: str = "") -> ItemNota:
         try:
             qtd = float(fi.quantidade.replace(",", "."))
         except ValueError:
@@ -1127,7 +1327,7 @@ class NotasState(AuthState):
             natureza=fi.natureza or self.f_natureza,
             categoria=fi.categoria or self.f_categoria,
             aplicacao=fi.aplicacao or self.f_aplicacao,
-            local_ativo=fi.local_ativo or self.f_local_ativo,
+            **self._resolver_classificacao(session, fi),
         )
 
     def delete(self, nota_id: int):
@@ -1589,6 +1789,7 @@ class NotasState(AuthState):
         self.f_categoria = self.nota_h_categoria
         self.f_aplicacao = self.nota_h_aplicacao
         self.f_local_ativo = self.nota_h_local_ativo
+        self.f_safra = ""
         self.f_responsavel = ""
         self.f_intermediario = ""
         self.f_reembolsado = False
@@ -1889,16 +2090,48 @@ def _item_subform() -> rx.Component:
                     placeholder="Selecionar...", width="100%", size="2",
                 ),
             ),
+            columns="3", spacing="3", width="100%", margin_top="0.5em",
+        ),
+        rx.grid(
             _form_field(
-                "Local/Ativo",
+                "Chave de rateio *",
                 rx.select(
                     NotasState.opcoes_local_ativo,
                     value=NotasState.f_item_local_ativo,
                     on_change=NotasState.set_f_item_local_ativo,
-                    placeholder="Selecionar...", width="100%", size="2",
+                    placeholder="Onde o custo é aplicado...", width="100%", size="2",
                 ),
             ),
-            columns="4", spacing="3", width="100%", margin_top="0.5em",
+            rx.cond(
+                NotasState.f_item_chave_producao,
+                _form_field(
+                    "Safra *",
+                    rx.select(
+                        NotasState.f_item_safra_opcoes,
+                        value=NotasState.f_item_safra,
+                        on_change=NotasState.set_f_item_safra,
+                        placeholder="Selecionar safra...", width="100%", size="2",
+                    ),
+                ),
+                rx.box(
+                    rx.text(
+                        rx.cond(
+                            NotasState.f_item_local_ativo != "",
+                            "Custo administrativo (indireto): sem lavoura e sem safra.",
+                            "",
+                        ),
+                        size="1", color="#94a3b8",
+                    ),
+                    align_self="end", padding_bottom="6px",
+                ),
+            ),
+            columns="2", spacing="3", width="100%", margin_top="0.5em",
+        ),
+        rx.cond(
+            NotasState.f_item_preview != "",
+            rx.text("Divisão: " + NotasState.f_item_preview, size="1", color="#475569",
+                    margin_top="4px"),
+            rx.box(),
         ),
         _form_field(
             "Observação",
@@ -1908,6 +2141,12 @@ def _item_subform() -> rx.Component:
                 on_change=NotasState.set_f_item_observacao,
                 width="100%", size="2",
             ),
+        ),
+        rx.cond(
+            NotasState.f_item_error != "",
+            rx.callout(NotasState.f_item_error, icon="triangle-alert", color_scheme="red",
+                       variant="soft", size="1", width="100%", margin_top="0.5em"),
+            rx.box(),
         ),
         rx.hstack(
             rx.text(
@@ -1947,6 +2186,7 @@ def _items_table_in_dialog() -> rx.Component:
                         rx.table.column_header_cell("P. Unit.", color="#334155"),
                         rx.table.column_header_cell("Total", color="#334155"),
                         rx.table.column_header_cell("Natureza", color="#334155"),
+                        rx.table.column_header_cell("Chave / Safra", color="#334155"),
                         rx.table.column_header_cell("", color="#334155"),
                     )
                 ),
@@ -1965,6 +2205,13 @@ def _items_table_in_dialog() -> rx.Component:
                                 )
                             ),
                             rx.table.cell(rx.text(item.natureza, size="1", color="#64748b")),
+                            rx.table.cell(
+                                rx.text(
+                                    item.local_ativo,
+                                    rx.cond(item.safra != "", " · " + item.safra, ""),
+                                    size="1", color="#64748b",
+                                )
+                            ),
                             rx.table.cell(
                                 rx.hstack(
                                     rx.icon_button(
@@ -2145,12 +2392,24 @@ def _nota_form() -> rx.Component:
                 ),
             ),
             _form_field(
-                "Local/Ativo",
+                "Chave de rateio",
                 rx.select(
                     NotasState.opcoes_local_ativo, value=NotasState.f_local_ativo,
                     on_change=NotasState.set_f_local_ativo,
                     placeholder="Selecionar...", width="100%",
                 ),
+            ),
+            rx.cond(
+                NotasState.f_chave_producao,
+                _form_field(
+                    "Safra",
+                    rx.select(
+                        NotasState.f_safra_opcoes, value=NotasState.f_safra,
+                        on_change=NotasState.set_f_safra,
+                        placeholder="Selecionar...", width="100%",
+                    ),
+                ),
+                rx.box(),
             ),
             columns="2", spacing="3", width="100%",
         ),
@@ -2560,6 +2819,7 @@ def _item_table_row(item: ItemNotaDisplayRecord) -> rx.Component:
         rx.table.cell(rx.text(item.categoria, size="1")),
         rx.table.cell(rx.text(item.aplicacao, size="1")),
         rx.table.cell(rx.text(item.local_ativo, size="1")),
+        rx.table.cell(rx.text(item.safra, size="1")),
         rx.table.cell(
             rx.text(item.observacao, size="1", color="#475569"),
             display=_hidden,
@@ -2607,7 +2867,8 @@ def _itens_tab() -> rx.Component:
                         rx.table.column_header_cell("Natureza", color="#334155"),
                         rx.table.column_header_cell("Categoria", color="#334155"),
                         rx.table.column_header_cell("Aplicação", color="#334155"),
-                        rx.table.column_header_cell("Local/Ativo", color="#334155"),
+                        rx.table.column_header_cell("Chave de Rateio", color="#334155"),
+                        _sort_th_itens("Safra", "safra"),
                         rx.table.column_header_cell(
                             "Observação", color="#334155",
                             display=rx.cond(NotasState.show_all_itens, "table-cell", "none"),
@@ -3097,11 +3358,31 @@ def _filtros_itens() -> rx.Component:
                     width="100%",
                 ),
                 rx.box(
-                    rx.text("Local/Ativo", **_lbl),
+                    rx.text("Chave de rateio", **_lbl),
                     rx.select(
                         NotasState.opcoes_local_ativo,
                         value=NotasState.filtro_item_local_ativo,
                         on_change=NotasState.set_filtro_item_local_ativo,
+                        width="100%", size="2", placeholder="Todas",
+                    ),
+                    width="100%",
+                ),
+                rx.box(
+                    rx.text("Safra", **_lbl),
+                    rx.input(
+                        placeholder="Ex: 2025/26", value=NotasState.filtro_item_safra,
+                        on_change=NotasState.set_filtro_item_safra,
+                        on_key_down=lambda k: rx.cond(k == "Enter", NotasState.aplicar_filtros_itens(), rx.noop()),
+                        width="100%", size="2",
+                    ),
+                    width="100%",
+                ),
+                rx.box(
+                    rx.text("Pendência", **_lbl),
+                    rx.select(
+                        PENDENCIAS_ITEM,
+                        value=NotasState.filtro_item_pendencia,
+                        on_change=NotasState.set_filtro_item_pendencia,
                         width="100%", size="2", placeholder="Todas",
                     ),
                     width="100%",
@@ -3118,7 +3399,7 @@ def _filtros_itens() -> rx.Component:
                              on_change=NotasState.set_filtro_item_valor_max, width="100%", size="2"),
                     width="100%",
                 ),
-                columns="11", spacing="1", width="100%",
+                columns="7", spacing="2", width="100%",
             ),
             rx.hstack(
                 rx.button(
@@ -3180,7 +3461,7 @@ def _delete_confirm_dialog() -> rx.Component:
 def _parcela_erro_dialog() -> rx.Component:
     return rx.alert_dialog.root(
         rx.alert_dialog.content(
-            rx.alert_dialog.title("Divergência nas Parcelas"),
+            rx.alert_dialog.title(NotasState.parcela_erro_titulo),
             rx.alert_dialog.description(NotasState.parcela_erro_msg),
             rx.hstack(
                 rx.spacer(),

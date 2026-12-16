@@ -19,7 +19,7 @@ Sistema web de controle contábil e financeiro para propriedade rural. O foco é
   - `classificacao_1`: Material, Mão-de-obra.
   - `classificacao_2`: Manutenção, Administração, Operação, Investimento.
   - `classificacao_3`: Geral, Segurança, Irrigação, Maquinário, Defensivos, Adubo.
-  - `classificacao_4`: Lavoura_1, Lavouras_23, Lavouras_123, Galpão, Casa, Sítio.
+  - `classificacao_4` (`local_ativo`): substituída pelas **chaves de rateio** (ver "Custos por lavoura e safra").
   - Os valores acima são os padrões inseridos na criação do banco. Novos valores podem ser adicionados/removidos pelo administrador na página de Configurações.
 
 ### 2. Tabela Financeiro
@@ -78,7 +78,18 @@ Modelos em `gestao_rural/models.py`; regras de cálculo isoladas em `lotes.py` e
   - Excluir ou reduzir entradas, lotes ou transferências é bloqueado se algum saldo ficar (mais) negativo.
 - **Página Produção (`/producao`):** análise com seleção de safras (ou todo o histórico) e visões por lote, por lavoura e por safra.
 - **Exclusões:** sempre com diálogo de confirmação (`components/confirmar.py`). Exclusões de cadastros referenciados (local com lotes ou transferências, lavoura em lotes) são bloqueadas.
-- **Pendente (etapa 3):** custo por lavoura. Falta definir a base de rateio dos custos gerais e vincular `ItemNota` a lavoura/safra.
+
+### Custos por lavoura e safra (chaves de rateio)
+Modelo `ChaveRateio`; regras puras em `custos_calc.py`; página `/chaves` (admin).
+
+- Cada item de nota (`ItemNota`) tem uma **chave de rateio** obrigatória: `id_chave` + `local_ativo` (cópia do nome, usada nos filtros do dashboard).
+- **Chave de Produção:** lavouras da **mesma cultura** com **% manual** (soma 100). O botão "Sugerir pela área" só preenche os campos. O item exige **safra** (`id_safra`/`safra`), sempre informada pelo usuário e nunca deduzida da data. As opções são as safras da cultura da chave.
+- **Chave Administrativa** (Galpão, Casa, Sítio): sem lavoura e sem safra. É custo indireto: entra na análise de custo global, não no custo de produção.
+- O item guarda um **snapshot** do rateio (`ItemNota.rateio`). Alterar a chave só muda os itens antigos se o usuário marcar "aplicar aos itens já lançados".
+- Classificação de custo (Investimento/Operação/Manutenção/Administração) continua em `categoria`.
+- A exclusão de uma chave em uso fica bloqueada (o usuário pode inativá-la). O mesmo vale para a exclusão de uma lavoura usada em chaves ou em itens.
+- Migração aplicada por `scripts/migrar_chaves_rateio.py`, que é idempotente.
+- **Próximas etapas:** página de análise de custos (por lavoura/safra/categoria, com custos indiretos opcionais) e análise de retorno sobre investimento. `custos_calc.custo_por_lavoura_safra` já agrega os dados.
 
 ### Deploy / Hospedagem
 - Alvo: VM Ampere (ARM, Ubuntu 24.04) na Oracle Cloud Free Tier, seguindo `Guia_Deploy_Oracle_Cloud.pdf` (gerado por `gerar_guia_deploy.py`). A Parte 3 do guia já foi concluída; o deploy (Parte 4 em diante) está pendente.

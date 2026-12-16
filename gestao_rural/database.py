@@ -11,12 +11,14 @@ DEFAULT_CLASSIFICACOES = {
     "natureza": ["Material", "Mão-de-obra"],
     "categoria": ["Manutenção", "Administração", "Operação", "Investimento"],
     "aplicacao": ["Geral", "Segurança", "Irrigação", "Maquinário", "Defensivos", "Adubo"],
-    "local_ativo": ["Lavoura_1", "Lavouras_23", "Lavouras_123", "Galpão", "Casa", "Sítio"],
     "origem_receita": ["Venda da Produção", "Aporte", "Financiamento"],
     "produto_producao": ["Boi", "Café arábica", "Café conilon (robusta)", "Milho", "Leite"],
     "unidade_producao": ["Arroba", "Cabeça", "Saca", "Kg", "Litro", "Peça"],
     "metodo_irrigacao": ["Gotejamento", "Micro-spray", "Pivô", "Canhão"],
 }
+
+# Chaves de rateio administrativas criadas no primeiro boot (custos indiretos, sem lavoura)
+DEFAULT_CHAVES_ADMINISTRATIVAS = ["Galpão", "Casa", "Sítio"]
 
 # Culturas criadas no primeiro boot: (nome, safras por ano, mês de início do ciclo, unidade)
 DEFAULT_CULTURAS = [
@@ -36,7 +38,7 @@ def _get_engine():
 def init_db() -> None:
     from gestao_rural.models import (  # noqa: F401
         Nota, Financeiro, Parcela, ClassificacaoOpcoes, Usuario, ItemNota, Fornecedor, Conta, Receita,
-        Producao, Venda, LocalEstoque, Lavoura, Cultura, Safra, Lote, Transferencia,
+        Producao, Venda, LocalEstoque, Lavoura, Cultura, Safra, Lote, Transferencia, ChaveRateio,
     )
     engine = _get_engine()
     SQLModel.metadata.create_all(engine)
@@ -44,6 +46,7 @@ def init_db() -> None:
     with Session(engine) as session:
         _seed_classificacoes(session)
         _seed_culturas(session)
+        _seed_chaves(session)
         _create_admin(session)
         session.commit()
 
@@ -73,6 +76,18 @@ def _seed_culturas(session: Session) -> None:
     for nome, safras_por_ano, mes_inicio, unidade in DEFAULT_CULTURAS:
         session.add(Cultura(nome=nome, safras_por_ano=safras_por_ano,
                             mes_inicio=mes_inicio, unidade=unidade))
+
+
+def _seed_chaves(session: Session) -> None:
+    """Cria as chaves administrativas padrão apenas se a tabela estiver vazia.
+
+    Chaves de Produção dependem das lavouras cadastradas e são criadas na página Chaves de Rateio.
+    """
+    from gestao_rural.models import ChaveRateio
+    if session.exec(select(ChaveRateio)).first():
+        return
+    for nome in DEFAULT_CHAVES_ADMINISTRATIVAS:
+        session.add(ChaveRateio(nome=nome, tipo="Administrativo", rateio=[]))
 
 
 def _create_admin(session: Session) -> None:

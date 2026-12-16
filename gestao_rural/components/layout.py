@@ -55,6 +55,7 @@ def sidebar() -> rx.Component:
                     ),
                     _nav_item("Lavouras", "/lavouras", "sprout"),
                     _nav_item("Culturas e Safras", "/culturas", "calendar-range"),
+                    _nav_item("Chaves de Rateio", "/chaves", "split"),
                     _nav_item("Fornecedores", "/fornecedores", "building-2"),
                     _nav_item("Contas", "/contas", "landmark"),
                     _nav_item("Locais de Estoque", "/locais", "warehouse"),

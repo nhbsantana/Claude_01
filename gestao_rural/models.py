@@ -295,7 +295,32 @@ class ItemNota(SQLModel, table=True):
     natureza: str = ""
     categoria: str = ""
     aplicacao: str = ""
-    local_ativo: str = ""
+    local_ativo: str = ""  # nome da chave de rateio (cópia para exibição e filtros)
+    id_chave: Optional[int] = Field(default=None)  # ChaveRateio
+    # Snapshot da divisão no lançamento: [{"id_lavoura": int, "pct": float}]; vazio = administrativo
+    rateio: List[dict] = Field(default_factory=list, sa_column=Column(JSON))
+    id_safra: Optional[int] = Field(default=None)  # obrigatória quando a chave é de Produção
+    safra: str = ""  # nome da safra (cópia para exibição)
+
+
+class ChaveRateio(SQLModel, table=True):
+    """Destino de um custo: lavouras com % (Produção) ou local administrativo (sem lavouras).
+
+    Custos de Produção entram no custo de produção das lavouras; custos Administrativos
+    (Galpão, Casa, Sítio...) entram apenas na análise de custo global (indireto).
+    """
+    __tablename__ = "chave_rateio"
+
+    id_chave: Optional[int] = Field(
+        default=None,
+        sa_column=Column(Integer, primary_key=True, autoincrement=True),
+    )
+    nome: str = ""
+    tipo: str = "Administrativo"  # "Produção" | "Administrativo"
+    # [{"id_lavoura": int, "pct": float}] — soma 100; todas as lavouras da mesma cultura
+    rateio: List[dict] = Field(default_factory=list, sa_column=Column(JSON))
+    ativa: bool = True
+    observacao: str = ""
 
 
 class ClassificacaoOpcoes(SQLModel, table=True):

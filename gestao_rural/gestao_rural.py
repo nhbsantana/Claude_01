@@ -18,6 +18,7 @@ from gestao_rural.pages.contas import contas_page, ContasState
 from gestao_rural.pages.locais import locais_page, LocaisState
 from gestao_rural.pages.lavouras import lavouras_page, LavourasState
 from gestao_rural.pages.culturas import culturas_page, CulturasState
+from gestao_rural.pages.chaves import chaves_page, ChavesState
 from gestao_rural.pages.produtividade import produtividade_page, ProdutividadeState
 from gestao_rural.pages.colheita import colheita_page, ColheitaState
 
@@ -90,6 +91,11 @@ app.add_page(
     culturas_page,
     route="/culturas",
     on_load=CulturasState.on_page_load,
+)
+app.add_page(
+    chaves_page,
+    route="/chaves",
+    on_load=ChavesState.on_page_load,
 )
 app.add_page(
     produtividade_page,
